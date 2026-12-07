@@ -247,3 +247,75 @@ def test_build_events_flags_regeneration_when_prev_rep_was_opinion():
     fine = {**prev, "articles": list(reversed(prev["articles"]))}
     ev2 = build_events(detect_big_event_clusters(news), [fine], NOW, pipeline._parse_iso)[0]
     assert ev2["_needs_summary"] is False
+
+
+# ---------------------------------------------------------------------------
+# 同じ話の大事件の統合(2026-12-07: エイゼンコット氏の組閣が3件に割れた)
+# ---------------------------------------------------------------------------
+def _evt(id_, key, countries, entities=(), first="2026-12-07T05:00:00Z", place="Israel", sources=None, title="題"):
+    return {
+        "id": id_, "eventKey": key, "title": title, "summary": "要約", "summaryIsHeadlineOnly": False,
+        "location": {"lat": 1.0, "lng": 2.0, "name": place}, "countriesCount": len(countries),
+        "sourcesCount": sources or len(countries), "countries": list(countries), "tier": tier_for(len(countries)),
+        "rising": False, "firstSeenAt": first, "lastSeenAt": first, "keyEntities": list(entities),
+        "articles": [{"title": "t", "originalTitle": "t", "url": f"https://x.example/{id_}/{c}", "sourceName": f"{id_}-{c}",
+                      "country": c} for c in countries],
+    }
+
+
+def test_eisenkot_events_merge_into_one():
+    a = _evt("evt-a", "Eisenkot formed Israeli government",
+             ["サウジアラビア", "ポルトガル", "イスラエル", "スリランカ", "日本", "ブラジル", "インド", "スイス", "オランダ",
+              "イタリア", "スウェーデン"], first="2026-12-07T04:16:10Z")   # 旧データはkeyEntitiesなし
+    b = _evt("evt-b", "Eisenkot announces emergency minority government in Israel",
+             ["イタリア", "スリランカ", "サウジアラビア", "ドイツ"], ["eisenkot"])
+    c = _evt("evt-c", "Eisenkot can form government ousting Netanyahu",
+             ["イギリス", "ブラジル", "イスラエル", "オランダ"], ["eisenkot", "netanyahu"])
+    merged = events.merge_similar_events([b, c, a])
+    assert len(merged) == 1
+    m = merged[0]
+    assert m["id"] == "evt-a" and m["title"] == "題" and m["firstSeenAt"] == "2026-12-07T04:16:10Z"
+    assert set(m["countries"]) == set(a["countries"]) | set(b["countries"]) | set(c["countries"])
+    assert m["countriesCount"] == len(m["countries"]) == 13 and m["tier"] == "major"
+    assert m["sourcesCount"] >= m["countriesCount"]
+    urls = [x["url"] for x in m["articles"]]
+    assert len(urls) == len(set(urls)) and urls[0] == a["articles"][0]["url"]
+    assert set(m["keyEntities"]) == {"eisenkot", "netanyahu"}
+
+
+def test_build_events_merges_new_clusters_into_previous_and_cleans_published_data():
+    prev = [_evt("evt-a", "Eisenkot formed Israeli government", ["日本", "インド", "ブラジル", "スイス", "オランダ"],
+                 first="2026-12-07T04:00:00Z"),
+            _evt("evt-b", "Eisenkot announces emergency minority government in Israel",
+                 ["イタリア", "ドイツ", "スリランカ", "サウジアラビア"], ["eisenkot"])]
+    # 前回の2件が(今回再検出されなくても)統合される
+    out = build_events([], prev, NOW, pipeline._parse_iso)
+    assert len(out) == 1 and out[0]["id"] == "evt-a" and out[0]["countriesCount"] == 9
+    # 新しい別クラスタも前回の件に吸収される
+    arts = [art("Eisenkot can form government ousting Netanyahu", c, place="Israel")
+            for c in ["イギリス", "日本", "フランス", "中国"]]
+    out = build_events(detect_big_event_clusters(arts), prev[:1], NOW, pipeline._parse_iso)
+    assert len(out) == 1 and out[0]["id"] == "evt-a"
+    assert {"イギリス", "フランス", "中国", "インド"} <= set(out[0]["countries"])
+
+
+def test_same_country_different_entities_stay_separate():
+    quake = _evt("evt-q", "Earthquake hits Turkey", ["日本", "ドイツ", "フランス", "イギリス"], place="Turkey")
+    vote = _evt("evt-v", "Turkey election", ["アメリカ", "インド", "ブラジル", "イタリア"], place="Turkey")
+    assert len(events.merge_similar_events([quake, vote])) == 2
+    # 同じ「Turkey」でも固有名詞が別なら別の話
+    q2 = _evt("evt-q2", "Erdogan hosts summit in Turkey", ["日本", "ドイツ", "フランス", "イギリス"], ["erdogan"], place="Turkey")
+    q3 = _evt("evt-q3", "Istanbul flood kills dozens in Turkey", ["日本", "ドイツ", "フランス", "イギリス"], ["istanbul"], place="Turkey")
+    assert len(events.merge_similar_events([q2, q3])) == 2
+
+
+def test_unrelated_stories_sharing_only_a_country_stay_separate():
+    a = _evt("evt-1", "Hormuz tanker seized by Iran", ["日本", "ドイツ", "フランス", "イギリス"], ["hormuz"], place="Iran")
+    b = _evt("evt-2", "Tehran protests over fuel prices in Iran", ["アメリカ", "インド", "ブラジル", "イタリア"], ["tehran"], place="Iran")
+    assert len(events.merge_similar_events([a, b])) == 2
+
+
+def test_very_common_entity_does_not_merge():
+    evs = [_evt(f"evt-{i}", f"Trump story number {i} in America", [f"国{i}a", f"国{i}b", f"国{i}c", f"国{i}d"], ["trump"],
+                place="United States") for i in range(6)]
+    assert len(events.merge_similar_events(evs)) == 6

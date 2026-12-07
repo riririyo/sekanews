@@ -374,6 +374,7 @@ def describe_cluster(cluster):
         "candidates": candidates[:5],
         "related": related,
         "member_urls": {a.get("url") for a in members if a.get("url")},
+        "sources": sources,
         "entities": extract_entities([a.get("ai_event_key", "") for a in members]),
     }
 
@@ -473,9 +474,233 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
         events.append(kept)
 
     # 並び順: 段階(特大→大事件→注目)、その中で急上昇(国数が増えた・新しく出た)を上に、さらに国数の多い順
+    # 同じ話が別々のまとまり・前回の大事件として並んでいたら1つにまとめる(新規どうし・新規と前回・前回どうし)
+    events = merge_similar_events(events)
+
     events.sort(key=lambda e: (TIER_ORDER.get(e.get("tier"), 9), not e.get("rising"),
                                -int(e.get("countriesCount") or 0), -int(e.get("sourcesCount") or 0)))
     return events[:EVENT_MAX_DISPLAY]
+
+
+# ---------------------------------------------------------------------------
+# 大事件どうしの統合(同じ話が、言語違い等でkeyが割れて複数のまとまりになったものを1つにする)
+# ---------------------------------------------------------------------------
+# 条件: 固有名詞(人名・組織名など。国名・形容詞・ありふれた語は除く)を共有し、かつ
+#       「同じ国・場所」または「ありふれていない共通語が2語以上」。
+# 固有名詞が違えば、同じ国の話でも統合しない("Earthquake hits Turkey" と "Turkey election")。
+EVENT_MERGE_MAX_ENTITY_FREQ = 4   # これより多くの大事件に出る固有名詞(Trumpなど)は話題であって目印にならない
+_GENERIC_STEMS = {_stem(w) for w in _GENERIC_CAPS} | {"government", "govern"}
+
+
+def _key_words_caps(key):
+    """event_keyの大文字始まりの語を (先頭以外, 先頭) に分けて返す(国名・ありふれた語は除く)。
+    先頭の語は文頭の大文字と区別できないので別枠にする。"""
+    mid, first = set(), set()
+    for i, w in enumerate(_latin_words(key)):
+        if not w[0].isupper():
+            continue
+        f = _fold_word(w)
+        if len(f) < 4 or f in _GENERIC_CAPS or f in _STOPWORDS or _is_country_word(f):
+            continue
+        (first if i == 0 else mid).add(f)
+    return mid, first
+
+
+def _event_entity_sets(ev):
+    """(確かな固有名詞, 先頭語だけの候補)。keyEntitiesは確かなものとして扱う。"""
+    mid, first = _key_words_caps(ev.get("eventKey") or "")
+    sure = set(ev.get("keyEntities") or ()) | mid
+    return sure, first - sure
+
+
+def _event_country_stems(ev):
+    """eventKeyや場所名に出てくる国名・国の形容詞を、先頭5文字(Israel/Israeli→israe)にそろえた集合。"""
+    texts = [ev.get("eventKey") or ""]
+    loc = ev.get("location")
+    if isinstance(loc, dict):
+        texts.append(loc.get("name") or "")
+    texts.append(ev.get("_place") or "")
+    out = set()
+    for t in texts:
+        for w in _latin_words(t):
+            f = _fold_word(w)
+            if len(f) >= 4 and _is_country_word(f):
+                out.add(f[:5])
+    return out
+
+
+def _event_place_name(ev):
+    loc = ev.get("location")
+    name = loc.get("name") if isinstance(loc, dict) else ""
+    return " ".join(unicodedata.normalize("NFKC", name or "").casefold().split())
+
+
+def _shared_entities(a, b, freq):
+    sa, fa = a["ent"]
+    sb, fb = b["ent"]
+    shared = (sa & (sb | fb)) | (sb & fa)
+    return {e for e in shared if freq.get(e, 0) <= EVENT_MERGE_MAX_ENTITY_FREQ}
+
+
+def events_same_story(a, b, freq):
+    """a, b は _merge_view の結果。同じ話か。"""
+    if not _shared_entities(a, b, freq):
+        return False
+    pa, pb = a["place"], b["place"]
+    if pa and pb and pa == pb:
+        return True
+    if a["countries"] & b["countries"]:
+        return True
+    shared = {t for t in (a["tokens"] & b["tokens"]) if t not in _GENERIC_STEMS}
+    return len(shared) >= 2
+
+
+def _merge_view(ev):
+    return {"ent": _event_entity_sets(ev), "tokens": key_tokens(ev.get("eventKey")),
+            "place": _event_place_name(ev), "countries": _event_country_stems(ev)}
+
+
+def _parse_dt(value):
+    if not value:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _earlier(x, y):
+    """古い方のfirstSeenAt(文字列のまま返す)。片方が読めなければもう片方。"""
+    dx, dy = _parse_dt(x), _parse_dt(y)
+    if dx and dy:
+        return x if dx <= dy else y
+    return x or y
+
+
+def _later(x, y):
+    dx, dy = _parse_dt(x), _parse_dt(y)
+    if dx and dy:
+        return x if dx >= dy else y
+    return x or y
+
+
+def _dedupe_urls(items):
+    seen, out = set(), []
+    for it in items:
+        url = it.get("url") if isinstance(it, dict) else None
+        if url and url in seen:
+            continue
+        if url:
+            seen.add(url)
+        out.append(it)
+    return out
+
+
+def _pick_related(articles):
+    """先頭(代表記事)は変えず、残りは国ごとに1本ずつ→足りなければ残りで埋める(最大 EVENT_MAX_RELATED_ARTICLES 件)。"""
+    arts = _dedupe_urls([a for a in articles if isinstance(a, dict)])
+    if not arts:
+        return []
+    out, used, countries = [arts[0]], {id(arts[0])}, {arts[0].get("country")}
+    for second_pass in (False, True):
+        for a in arts:
+            if len(out) >= EVENT_MAX_RELATED_ARTICLES:
+                break
+            if id(a) in used or (not second_pass and a.get("country") in countries):
+                continue
+            used.add(id(a))
+            countries.add(a.get("country"))
+            out.append(a)
+    return out
+
+
+def _source_names(ev):
+    names = {str(a.get("sourceName", "")).casefold() for a in ev.get("articles") or [] if isinstance(a, dict)}
+    return {n for n in names if n}
+
+
+def merge_two_events(primary, other):
+    """primary(国数が多く、同数なら古いもの)にotherを統合した新しい辞書を返す。
+    id・eventKey・日本語タイトル/要約・場所はprimaryを引き継ぐ。"""
+    m = dict(primary)
+    countries = list(primary.get("countries") or [])
+    for c in other.get("countries") or []:
+        if c not in countries:
+            countries.append(c)
+    m["countries"] = countries
+    m["countriesCount"] = len(countries)
+    m["tier"] = tier_for(len(countries)) or primary.get("tier") or "notable"
+    # 媒体数: 正確な媒体名は関連記事分しか残っていないので、primaryの数に、otherのうち新しい媒体名を足す
+    p_names = _source_names(primary)
+    extra = len(_source_names(other) - p_names)
+    m["sourcesCount"] = max(int(primary.get("sourcesCount") or 0) + extra, len(countries))
+    m["firstSeenAt"] = _earlier(primary.get("firstSeenAt"), other.get("firstSeenAt"))
+    m["lastSeenAt"] = _later(primary.get("lastSeenAt"), other.get("lastSeenAt"))
+    m["articles"] = _pick_related((primary.get("articles") or []) + (other.get("articles") or []))
+    m["keyEntities"] = sorted(set(primary.get("keyEntities") or ()) | set(other.get("keyEntities") or ()))
+    if not isinstance(m.get("location"), dict) and isinstance(other.get("location"), dict):
+        m["location"] = other["location"]
+    m["rising"] = bool(primary.get("rising") or other.get("rising")
+                       or len(countries) > int(primary.get("countriesCount") or 0))
+    if primary.get("_candidates") is not None or other.get("_candidates") is not None:
+        m["_candidates"] = _dedupe_urls(list(primary.get("_candidates") or []) + list(other.get("_candidates") or []))[:5]
+    if not m.get("_place") and other.get("_place"):
+        m["_place"] = other["_place"]
+    for flag in ("_needs_summary", "_needs_location"):
+        if flag in primary:
+            m[flag] = primary[flag]
+    return m
+
+
+def merge_similar_events(events):
+    """同じ話の大事件を統合して返す(順序は呼び出し側で並べ直す)。何も統合しなければ同じ内容のリスト。"""
+    items = [e for e in events if isinstance(e, dict)]
+    if len(items) < 2:
+        return list(items)
+    views = [_merge_view(e) for e in items]
+    freq = Counter()
+    for v in views:
+        freq.update(v["ent"][0] | v["ent"][1])
+
+    def rank(e):
+        return (-int(e.get("countriesCount") or 0), _parse_dt(e.get("firstSeenAt")) is None,
+                str(e.get("firstSeenAt") or ""))
+
+    order = sorted(range(len(items)), key=lambda i: rank(items[i]))
+    result = []   # [event, view]
+    for i in order:
+        ev, view = items[i], views[i]
+        target = next((r for r in result if events_same_story(r[1], view, freq)), None)
+        if target is None:
+            result.append([ev, view])
+            continue
+        target[0] = merge_two_events(target[0], ev)
+        target[1] = _merge_view(target[0])
+        target[1]["ent"] = (target[1]["ent"][0] | view["ent"][0], target[1]["ent"][1] | view["ent"][1])
+        target[1]["countries"] |= view["countries"]
+    # 統合で固有名詞・国が増えて、新たに同じ話になったものがないか(結果どうしを再確認)
+    changed = True
+    while changed and len(result) > 1:
+        changed = False
+        for x in range(len(result)):
+            for y in range(x + 1, len(result)):
+                if events_same_story(result[x][1], result[y][1], freq):
+                    a, b = result[x], result[y]
+                    if rank(b[0]) < rank(a[0]):
+                        a, b = b, a
+                    merged = merge_two_events(a[0], b[0])
+                    view = _merge_view(merged)
+                    view["ent"] = (view["ent"][0] | a[1]["ent"][0] | b[1]["ent"][0],
+                                   view["ent"][1] | a[1]["ent"][1] | b[1]["ent"][1])
+                    view["countries"] |= a[1]["countries"] | b[1]["countries"]
+                    result[x] = [merged, view]
+                    del result[y]
+                    changed = True
+                    break
+            if changed:
+                break
+    return [r[0] for r in result]
 
 
 def event_needs_repair(ev):
