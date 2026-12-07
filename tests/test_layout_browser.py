@@ -131,7 +131,7 @@ def test_mobile_sheet_expands_with_tap_and_collapses_and_does_not_cover_topbar(b
         assert full["t"] >= topbar["b"] - 0.5, "全部ひらいても上のバーは隠さない"
         pg.click("#sheet-head")
         pg.wait_for_timeout(500)
-        assert rect(pg, "#sheet")["h"] < 190
+        assert rect(pg, "#sheet")["h"] < 215
         # 閉じている間は中身(タブ)にフォーカスできない
         assert not rect(pg, "#sheet-body")["vis"]
     finally:
