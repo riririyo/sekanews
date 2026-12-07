@@ -54,7 +54,7 @@ def build_world(seed=0, run=1):
         if i >= 4 and i < 13:
             w.add("top", c, c, f"[{c}] {NVIDIA[i % 2]} r{run}", NVIDIA[i % 2], "アメリカ", "Santa Clara, USA", "経済", 4, 1, jp, hl)
         for r in range(2, 5):
-            w.add("top", c, c, f"[{c}] national story {r} run{run} {rnd.random():.6f}", f"national story {c} {r} {run}x{i}", c,
+            w.add("top", c, c, f"[{c}] national story {r} run{run} {rnd.random():.6f}", f"national {WORDS[(i * 3 + r) % 20]} {WORDS[(i * 7 + r * 2 + 5) % 20]} {run}x{i}x{r}", c,
                   f"{c} capital", "政治", 3, r, jp, hl)
     # 日本のトップに「ナイロビのカピバラパン」が出ている(=日本で報じられている)
     w.add("top", "日本", "日本", f"ナイロビのパン屋がカピバラ型パンで人気 r{run}", CAPY, "ケニア", "Nairobi, Kenya", "ほっこり", 4, 1, True, "ja")
@@ -62,11 +62,11 @@ def build_world(seed=0, run=1):
     w.add("local", "ナイロビ", "ケニア", f"Nairobi bakery capybara bread goes viral r{run}", CAPY, "ケニア", "Nairobi, Kenya", "ほっこり", 5)
     w.add("local", "クウェート", "クウェート", f"Kuwait tanker seized report r{run}", "Iran seizes tanker Strait of Hormuz", "イラン", "Kuwait City", "政治", 5)
     for i in range(25):
-        w.add("local", f"札幌{i % 4}", "日本", f"札幌の{WORDS[i % 20]}と{WORDS[(i * 7 + 3) % 20]}の話題{i}番 " + "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(14)) + f" r{run}", f"sapporo local {i} r{run}", "日本",
+        w.add("local", f"札幌{i % 4}", "日本", f"札幌の{WORDS[i % 20]}と{WORDS[(i * 7 + 3) % 20]}の話題{i}番 " + "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(14)) + f" r{run}", f"sapporo {WORDS[i % 20]} {WORDS[(i * 7 + 3) % 20]} {i} r{run}", "日本",
               "Sapporo, Japan", "暮らし", 5, japan=True, hl="ja", region="日本")
     for c in ["ブラジル", "チリ", "ケニア", "ガーナ", "ペルー", "ボリビア", "ネパール", "ポーランド", "ギリシャ", "タイ"]:
         for j in range(3):
-            w.add("local", f"{c}の街", c, f"{c} local story {j} {WORDS[rnd.randrange(len(WORDS))]} {WORDS[rnd.randrange(len(WORDS))]} {WORDS[rnd.randrange(len(WORDS))]} run{run}", f"{c} local event {j} run{run} {rnd.random():.4f}", c,
+            w.add("local", f"{c}の街", c, f"{c} local story {j} {WORDS[rnd.randrange(len(WORDS))]} {WORDS[rnd.randrange(len(WORDS))]} {WORDS[rnd.randrange(len(WORDS))]} run{run}", f"{c} event {WORDS[rnd.randrange(len(WORDS))]} {WORDS[rnd.randrange(len(WORDS))]} {j} run{run}", c,
                   f"{c} town", rnd.choice(["暮らし", "ほっこり", "動物", "珍ニュース", "文化・エンタメ"]), rnd.randint(2, 4))
     w.add("local", "ブラジルの街", "ブラジル", f"遺体画像が出回る事件 r{run}", "grim event", "ブラジル", "Rio", "事件・事故", 5)  # センシティブ
     w.add("funny_rss", "カラパイア", "日本", f"カラパイアの面白記事 r{run}", f"karapaia funny {run}", "日本", "Tokyo, Japan", "珍ニュース", 5, japan=True, hl="ja", region="日本")

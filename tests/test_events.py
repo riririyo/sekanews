@@ -57,11 +57,15 @@ def test_cluster_groups_variants_across_languages_and_keeps_others_apart():
     assert sizes == [3, 4]
 
 
-def test_big_event_threshold_7_is_not_big_8_is_big_12_is_major():
-    assert detect_big_event_clusters(hormuz(7)) == []
+def test_big_event_threshold_3_is_nothing_4_is_notable_8_is_big_12_is_major():
+    assert detect_big_event_clusters(hormuz(3)) == []
+    n4 = detect_big_event_clusters(hormuz(4))
+    assert len(n4) == 1 and tier_for(4) == "notable" and tier_for(7) == "notable" and tier_for(3) is None
+    assert build_events(n4, [], NOW, pipeline._parse_iso)[0]["tier"] == "notable"
+    assert build_events(detect_big_event_clusters(hormuz(7)), [], NOW, pipeline._parse_iso)[0]["tier"] == "notable"
     c8 = detect_big_event_clusters(hormuz(8))
     assert len(c8) == 1 and len(c8[0]["countries"]) == 8
-    assert tier_for(8) == "big" and tier_for(11) == "big" and tier_for(12) == "major" and tier_for(7) is None
+    assert tier_for(8) == "big" and tier_for(11) == "big" and tier_for(12) == "major" and tier_for(7) == "notable"
     evs = build_events(detect_big_event_clusters(hormuz(12)), [], NOW, pipeline._parse_iso)
     assert evs[0]["tier"] == "major" and evs[0]["countriesCount"] == 12
     evs = build_events(detect_big_event_clusters(hormuz(11)), [], NOW, pipeline._parse_iso)
@@ -76,7 +80,7 @@ def test_countries_and_sources_are_counted_distinctly():
     assert len(d["countries"]) == 8
     assert d["sources_count"] == 24
     # 国数が足りなければ媒体が何十あっても大事件にならない
-    assert detect_big_event_clusters(hormuz(5, sources_per_country=10)) == []
+    assert detect_big_event_clusters(hormuz(3, sources_per_country=10)) == []
 
 
 def test_only_top_articles_should_be_passed_but_cluster_ignores_missing_country():
@@ -105,7 +109,7 @@ def test_related_articles_prefer_one_per_country_max_10_and_english_candidates_f
     assert len(d["related"]) == 10
     assert len({r["country"] for r in d["related"]}) == 10
     assert all(c.get("_hl", "").startswith("en") for c in d["candidates"])
-    assert len(d["candidates"]) <= 3
+    assert len(d["candidates"]) <= 5
     assert all(r["url"].startswith("https://") for r in d["related"])
 
 
@@ -158,9 +162,88 @@ def test_undetected_previous_event_kept_for_24h_then_dropped():
     assert broken == []
 
 
-def test_events_sorted_rising_first_then_by_countries():
+def test_events_sorted_by_tier_then_rising_then_countries():
     nv = [art("Nvidia CEO Jensen Huang ousted", c) for c in COUNTRIES[:9]]
-    evs = build_events(detect_big_event_clusters(hormuz(12) + nv), [prev_event(12, 2)], NOW, pipeline._parse_iso)
-    # hormuzは前回と同じ12カ国=急上昇ではない、nvidiaは新規=急上昇 -> nvidiaが先
-    assert [e["eventKey"] for e in evs][0].startswith("Nvidia")
-    assert [e["rising"] for e in evs] == [True, False]
+    quake = [art("Earthquake hits northern Chile coast", c, place="Chile") for c in COUNTRIES[:5]]
+    evs = build_events(detect_big_event_clusters(hormuz(12) + nv + quake), [prev_event(12, 2)], NOW, pipeline._parse_iso)
+    # 段階が先: 特大(hormuz 12) → 大事件(nvidia 9) → 注目(地震 5)。段階の中では急上昇が先
+    assert [e["tier"] for e in evs] == ["major", "big", "notable"]
+    assert [e["rising"] for e in evs] == [False, True, True]
+    assert evs[2]["eventKey"].startswith("Earthquake")
+
+
+def test_rising_comes_first_within_the_same_tier():
+    a = [art("Nvidia CEO Jensen Huang ousted", c) for c in COUNTRIES[:9]]
+    b = [art("Tanker seized Strait of Hormuz", c) for c in COUNTRIES[:10]]
+    prev = prev_event(10, 2)   # hormuz 10カ国は前回と同じ(急上昇ではない)
+    evs = build_events(detect_big_event_clusters(a + b), [prev], NOW, pipeline._parse_iso)
+    assert [e["tier"] for e in evs] == ["big", "big"]
+    assert evs[0]["eventKey"].startswith("Nvidia") and evs[0]["rising"] is True
+
+
+def test_kept_previous_event_gets_tier_from_current_thresholds():
+    old = prev_event(10, 2, tier="major", countriesCount=5)
+    kept = build_events([], [old], NOW, pipeline._parse_iso)[0]
+    assert kept["tier"] == "notable"
+
+
+# --- 論説・コラムの判定 ---
+import pytest
+
+
+@pytest.mark.parametrize("title,url,expected", [
+    ("What Eisenkot's Government Must Do – as Long as It Lasts", "", True),
+    ("Opinion: The tariffs will backfire", "", True),
+    ("Analysis - Why the ceasefire may not hold", "", True),
+    ("Editorial: A better path for the city", "", True),
+    ("Is the housing bubble about to burst?", "", True),
+    ("Gadi Eisenkot Says He Is Ready to Form New Government in Israel", "", False),
+    ("Israeli military kills Hamas chief in Gaza", "", False),
+    ("Tanker seized in Strait of Hormuz", "https://example.com/news/world/tanker-seized", False),
+    ("Tanker seized", "https://example.com/opinion/tanker-seized", True),
+    ("Tanker seized", "https://example.com/opinions/2026/12/tanker", True),
+    ("Tanker seized", "https://www.example.com/commentary/x", True),
+    ("Tanker seized", "https://example.com/blogs/live", True),
+    ("Tanker seized", "https://news.google.com/rss/articles/CBMi/opinion", False),   # 中継URLは見ない
+    ("社説: 防衛費の議論を深めよ", "", True),
+    ("防衛費が過去最大に", "", False),
+    ("", "", False),
+])
+def test_looks_like_opinion(title, url, expected):
+    assert events.looks_like_opinion(title, url) is expected
+
+
+def test_event_candidates_prefer_news_report_over_opinion_and_ai_flag():
+    ops = art("Israel Eisenkot formed government", "イスラエル", title="What Eisenkot's Government Must Do – as Long as It Lasts")
+    flagged = art("Israel Eisenkot formed government", "アメリカ", title="Eisenkot and the coalition")
+    flagged["ai_is_opinion"] = True
+    news = art("Israel Eisenkot formed government", "イギリス", title="Eisenkot sworn in as Israel's prime minister")
+    arts = [ops, flagged, news, art("Israel Eisenkot formed government", "日本"), art("Israel Eisenkot formed government", "ドイツ")]
+    d = detect_big_event_clusters(arts)[0]
+    assert d["candidates"][0]["title"] != ops["title"] and not events.article_is_opinion(d["candidates"][0])
+    assert d["candidates"][-1]["title"] in (ops["title"], flagged["title"])
+
+
+def test_stored_event_with_opinion_representative_is_regenerated_only_if_a_news_article_exists():
+    ev = {"id": "evt-x", "eventKey": "Israel Eisenkot formed government", "title": "エイゼンコット政権がすべきこと", "summary": "要約",
+          "articles": [{"title": "x", "originalTitle": "What Eisenkot's Government Must Do – as Long as It Lasts", "url": "https://a.example/1"},
+                       {"title": "y", "originalTitle": "Eisenkot sworn in as prime minister", "url": "https://a.example/2"}]}
+    assert events.event_rep_is_opinion(ev) is True
+    only_op = {**ev, "articles": ev["articles"][:1]}
+    assert events.event_rep_is_opinion(only_op) is False
+    assert events.event_rep_is_opinion({**ev, "articles": [ev["articles"][1], ev["articles"][0]]}) is False
+
+
+def test_build_events_flags_regeneration_when_prev_rep_was_opinion():
+    key = "Israel Eisenkot formed government"
+    news = [art(key, c, title=f"Eisenkot forms government ({c})") for c in COUNTRIES[:5]]
+    prev = {"id": "evt-op", "eventKey": key, "title": "エイゼンコット政権がすべきこと", "summary": "要約", "summaryIsHeadlineOnly": False,
+            "location": {"lat": 1, "lng": 2, "name": "Israel"}, "countriesCount": 5, "countries": ["日本"], "tier": "notable",
+            "firstSeenAt": "2026-12-07T04:00:00Z", "lastSeenAt": "2026-12-07T10:00:00Z",
+            "articles": [{"title": "t", "originalTitle": "What Eisenkot's Government Must Do – as Long as It Lasts", "url": "https://a.example/1"},
+                         {"title": "u", "originalTitle": "Eisenkot sworn in", "url": "https://a.example/2"}]}
+    ev = build_events(detect_big_event_clusters(news), [prev], NOW, pipeline._parse_iso)[0]
+    assert ev["id"] == "evt-op" and ev["_needs_summary"] is True
+    fine = {**prev, "articles": list(reversed(prev["articles"]))}
+    ev2 = build_events(detect_big_event_clusters(news), [fine], NOW, pipeline._parse_iso)[0]
+    assert ev2["_needs_summary"] is False

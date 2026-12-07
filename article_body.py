@@ -159,7 +159,7 @@ def fetch_article(url, resolver=None):
     戻り値: {"body": 本文(取れなければ""), "image": og:imageのURL or None, "reason": 理由コード}
     reason は診断用("ok" / "no_body" / "gnews_resolve_failed" / "http_403" / "timeout" など)。
     失敗は珍しくないので例外は投げず、パイプライン全体は止めない。"""
-    result = {"body": "", "image": None, "reason": "invalid_url"}
+    result = {"body": "", "image": None, "reason": "invalid_url", "final_url": ""}
     if not valid_http_url(url):
         return result
 
@@ -187,6 +187,7 @@ def fetch_article(url, resolver=None):
             if total >= ARTICLE_FETCH_MAX_BYTES:
                 break
         content_type = resp.headers.get("Content-Type", "")
+        result["final_url"] = str(getattr(resp, "url", "") or target_url)  # 論説かどうかをURLのパスでも見る
         resp.close()
         html = _decode_html(b"".join(chunks), content_type)
     except requests.exceptions.Timeout:

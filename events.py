@@ -8,7 +8,8 @@ events.py
   1. 国別トップニュースの見出しに付いた event_key(AIが付けた英語の短い出来事名)を、
      正規化(小文字化・記号除去・簡易な語幹処理)+単語の重なり(Jaccard)でまとめる。
   2. まとまりごとに「何カ国のトップに入っているか」「何媒体が報じているか」を数える。
-  3. BIG_EVENT_MIN_COUNTRIES 以上なら大事件、BIG_EVENT_MAJOR_COUNTRIES 以上なら「特大」。
+  3. NOTABLE_EVENT_MIN_COUNTRIES(4)以上なら「注目」(notable)、BIG_EVENT_MIN_COUNTRIES(8)以上なら大事件(big)、
+     BIG_EVENT_MAJOR_COUNTRIES(12)以上なら「特大」(major)。
   4. 前回の大事件と照合して継続(id・初出時刻・要約を引き継ぐ)。国数が増えた/新しく出たものは
      rising=True。直近 EVENT_TTL_HOURS 時間再検出されなければ消す。
 
@@ -25,6 +26,7 @@ from datetime import timedelta
 from config import (
     BIG_EVENT_MAJOR_COUNTRIES,
     BIG_EVENT_MIN_COUNTRIES,
+    NOTABLE_EVENT_MIN_COUNTRIES,
     EVENT_KEY_MATCH_JACCARD,
     EVENT_MAX_DISPLAY,
     EVENT_MAX_RELATED_ARTICLES,
@@ -166,6 +168,102 @@ def shares_entity(entities, *texts):
 
 
 # ---------------------------------------------------------------------------
+# 論説・コラム・分析記事の判定(大事件の代表記事には、事実を伝えるふつうの記事を選びたい)
+# ---------------------------------------------------------------------------
+_OPINION_URL_RE = re.compile(
+    r"/(opinions?|editorials?|analysis|analyses|columns?|columnists?|commentary|comment|op-?eds?|blogs?|viewpoints?|"
+    r"perspectives?|insight|letters?|voices?|ideas)(/|$|\?|-)", re.I)
+_OPINION_TITLE_RES = [re.compile(p, re.I) for p in (
+    r"^\s*(opinion|analysis|op-?ed|editorial|commentary|column|comment|view|viewpoint|perspective|explainer)\s*[:|\-–—]",
+    r"\b(op-?ed|editorial board|our view|opinion)\b\s*[:|\-–—]?\s*$",
+    r"^\s*what\b.{2,70}\b(must|should|needs? to|ought to)\b",
+    r"^\s*(why|how)\b.{2,70}\b(must|should|needs? to|ought to)\b",
+    r"^\s*(the )?(case (for|against)|a plea for|time to)\b",
+    r"\b(must|should|needs? to)\s+(do|be|stop|start|change|learn|act|reckon|face)\b.*\bas long as\b",
+    r"^\s*(is|are|can|could|should|will|does|do|why|how)\b[^.]{4,90}\?\s*$",
+    r"^\s*(社説|論説|コラム|オピニオン|解説|分析|視点|寄稿)\s*[:：|｜\-–—]",
+)]
+
+
+def looks_like_opinion(title, url=""):
+    """URLのパス(/opinion /analysis /column など)や見出しの型("Opinion:" "What X must do" 疑問形)から、
+    論説・コラム・分析記事らしいかを判定する。ニュースの見出しを誤って除くより、見逃すほうを許す設計(迷ったらFalse)。"""
+    u = (url or "")
+    if u and "news.google.com" not in u and _OPINION_URL_RE.search(u.split("#")[0]):
+        return True
+    t = unicodedata.normalize("NFKC", title or "").strip()
+    if not t:
+        return False
+    return any(r.search(t) for r in _OPINION_TITLE_RES)
+
+
+def article_is_opinion(article):
+    """記事(辞書)が論説らしいか。AIの判定(ai_is_opinion)・見出し・URLのどれかで判定する。"""
+    if article.get("ai_is_opinion") is True:
+        return True
+    return looks_like_opinion(article.get("title", ""), article.get("final_url") or article.get("url", ""))
+
+
+def event_rep_is_opinion(ev):
+    """保存済みの大事件の代表記事(関連記事の先頭)が論説らしく、かつ他に論説でない関連記事があるときTrue
+    (代表を選び直せる場合だけ。全部論説なら作り直しても同じなので、毎回やり直さない)。"""
+    arts = [a for a in (ev.get("articles") or []) if isinstance(a, dict)]
+    if len(arts) < 2:
+        return False
+    op = [looks_like_opinion(a.get("originalTitle") or a.get("title", ""), "") for a in arts]
+    return op[0] and not all(op)
+
+
+# ---------------------------------------------------------------------------
+# 同じ話の重複(言語が違うだけの2本のピンなど)の判定
+# ---------------------------------------------------------------------------
+def _caps_words(key):
+    """event_keyの中の固有名詞らしい単語(大文字始まり。国名・形容詞・ありふれた語を除く)。"""
+    out = set()
+    for i, w in enumerate(_latin_words(key)):
+        if i == 0 or not w[0].isupper():   # 先頭の語は文頭の大文字(Heavy, Policeなど)と区別できないので見ない
+            continue
+        f = _fold_word(w)
+        if len(f) < 4 or f in _GENERIC_CAPS or f in _STOPWORDS or _is_country_word(f):
+            continue
+        out.add(f)
+    return out
+
+
+def story_signature(key, country=""):
+    return {"tokens": key_tokens(key), "caps": frozenset(_caps_words(key)), "country": country or ""}
+
+
+def same_story(a, b, entity_freq=None, max_entity_freq=4):
+    """2つのsignature(story_signature)が同じ話か。
+    ・国が違えば別の話。同じ国で、event_keyが同じ出来事(単語の重なり)なら同じ話
+    ・そうでなくても、同じ国で、固有名詞(Lviv, Hamasなど)を共有し、さらに共通語が合計2語以上あれば同じ話
+      (例: "Russian drone debris damages building in Lviv" と "Shahed missile hits building in Lviv")。
+      entity_freqを渡すと、多くのkeyに出る固有名詞(Trumpなど=話題であって出来事の目印にならない)は除く。"""
+    ta, tb = a["tokens"], b["tokens"]
+    if a["country"] and b["country"] and a["country"] != b["country"]:
+        return False
+    if len(ta) >= 2 and len(tb) >= 2 and keys_match(ta, tb):
+        # 地名・人名がどちらにもあって1つも重ならないなら別の話("Heavy rain floods Lagos" と "... Abuja")
+        return not (a["caps"] and b["caps"] and not (a["caps"] & b["caps"]))
+    if not a["country"]:
+        return False
+    shared_caps = {c for c in (a["caps"] & b["caps"])
+                   if entity_freq is None or entity_freq.get(c, 0) <= max_entity_freq}
+    if not shared_caps:
+        return False
+    shared_tokens = ta & tb
+    return len(shared_tokens) >= 2 or len(shared_caps) >= 2
+
+
+def build_entity_freq(signatures):
+    freq = Counter()
+    for s in signatures:
+        freq.update(s["caps"])
+    return freq
+
+
+# ---------------------------------------------------------------------------
 # まとめる(クラスタリング)
 # ---------------------------------------------------------------------------
 def cluster_by_event_key(articles, threshold=None):
@@ -240,7 +338,8 @@ def describe_cluster(cluster):
     # 代表記事の候補: 英語フィードの記事を優先(取得に失敗したら次の候補へ)
     seen_urls = set()
     candidates = []
-    for a in sorted(members, key=lambda x: 0 if _is_english_feed(x) else 1):
+    # 代表記事の候補: 論説・コラムより事実を伝える記事を先に、その中で英語フィードを先に
+    for a in sorted(members, key=lambda x: (1 if article_is_opinion(x) else 0, 0 if _is_english_feed(x) else 1)):
         url = a.get("url")
         if url and url not in seen_urls:
             seen_urls.add(url)
@@ -272,19 +371,24 @@ def describe_cluster(cluster):
         "countries": countries,
         "sources_count": len(sources),
         "place": place,
-        "candidates": candidates[:3],
+        "candidates": candidates[:5],
         "related": related,
         "member_urls": {a.get("url") for a in members if a.get("url")},
         "entities": extract_entities([a.get("ai_event_key", "") for a in members]),
     }
 
 
+TIER_ORDER = {"major": 0, "big": 1, "notable": 2}
+
+
 def tier_for(countries_count):
-    """国数から段階を決める。大事件に満たなければNone。"""
+    """国数から段階を決める(特大=major / 大事件=big / 注目=notable)。注目にも満たなければNone。"""
     if countries_count >= BIG_EVENT_MAJOR_COUNTRIES:
         return "major"
     if countries_count >= BIG_EVENT_MIN_COUNTRIES:
         return "big"
+    if countries_count >= NOTABLE_EVENT_MIN_COUNTRIES:
+        return "notable"
     return None
 
 
@@ -297,9 +401,9 @@ def _iso(dt):
 
 
 def detect_big_event_clusters(top_articles, threshold=None):
-    """国別トップニュースの記事から、BIG_EVENT_MIN_COUNTRIES カ国以上にまたがるまとまりを返す(describe_cluster済み)。"""
+    """国別トップニュースの記事から、NOTABLE_EVENT_MIN_COUNTRIES カ国以上にまたがるまとまりを返す(describe_cluster済み)。"""
     described = [describe_cluster(c) for c in cluster_by_event_key(top_articles, threshold)]
-    return [d for d in described if len(d["countries"]) >= BIG_EVENT_MIN_COUNTRIES]
+    return [d for d in described if len(d["countries"]) >= NOTABLE_EVENT_MIN_COUNTRIES]
 
 
 def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=None):
@@ -345,7 +449,10 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
             # 固有名詞による同一判定用(ローカル枠からの除外に使う)。前回までの分も引き継ぐ。
             "keyEntities": sorted(set(d.get("entities") or ()) | set((matched or {}).get("keyEntities") or ())),
             # 前回の分が未翻訳(原題のまま)・要約なしなら、凍結せずに作り直す
-            "_needs_summary": event_needs_repair(matched) if matched else True,
+            # 保存済みの代表記事が論説で、今回は論説でない候補があるときも作り直す
+            "_needs_summary": (event_needs_repair(matched)
+                               or (event_rep_is_opinion(matched) and any(not article_is_opinion(c) for c in d["candidates"]))
+                               ) if matched else True,
             "_needs_location": not (matched and isinstance(matched.get("location"), dict)),
         }
         if matched:
@@ -362,11 +469,12 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
             continue
         kept = {k: v for k, v in p.items() if not k.startswith("_")}
         kept["rising"] = False
+        kept["tier"] = tier_for(int(kept.get("countriesCount") or 0)) or "notable"  # 旧しきい値で付いた段階も付け直す
         events.append(kept)
 
-    # 並び順: 急上昇(国数が増えた・新しく出た)を上に、その中は国数の多い順
-    events.sort(key=lambda e: (not e.get("rising"), -int(e.get("countriesCount") or 0),
-                               -int(e.get("sourcesCount") or 0)))
+    # 並び順: 段階(特大→大事件→注目)、その中で急上昇(国数が増えた・新しく出た)を上に、さらに国数の多い順
+    events.sort(key=lambda e: (TIER_ORDER.get(e.get("tier"), 9), not e.get("rising"),
+                               -int(e.get("countriesCount") or 0), -int(e.get("sourcesCount") or 0)))
     return events[:EVENT_MAX_DISPLAY]
 
 
