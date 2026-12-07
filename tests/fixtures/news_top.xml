@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Top stories - Google News</title>
+    <item>
+      <title>Iran seizes tanker near Strait of Hormuz - Reuters</title>
+      <link>https://news.google.com/rss/articles/CBMiAAA?oc=5</link>
+      <pubDate>Mon, 07 Dec 2026 01:30:00 GMT</pubDate>
+      <source url="https://www.reuters.com">Reuters</source>
+    </item>
+    <item>
+      <title>Local bakery sells bread shaped like capybara - Kenya Daily</title>
+      <link>https://news.google.com/rss/articles/CBMiBBB?oc=5</link>
+      <pubDate>Mon, 07 Dec 2026 02:00:00 GMT</pubDate>
+      <source url="https://kenyadaily.example">Kenya Daily</source>
+    </item>
+    <item>
+      <title></title>
+      <link>https://news.google.com/rss/articles/CBMiCCC?oc=5</link>
+    </item>
+    <item>
+      <title>Third story without source</title>
+      <link>https://news.google.com/rss/articles/CBMiDDD?oc=5</link>
+      <pubDate>not a date</pubDate>
+    </item>
+  </channel>
+</rss>
