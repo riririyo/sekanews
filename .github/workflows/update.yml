@@ -2,12 +2,11 @@ name: Update News Data
 
 on:
   schedule:
-    # 1時間ごと(毎時7分)。GitHub Actionsの公式ドキュメントによれば、毎時ちょうど(0分)は
-    # 世界中のワークフローのcronが集中して混雑し、実行開始が数十分〜数時間規模で遅延
-    # することがあるとされている。2026-07-07: 実際に「毎時0分」設定のまま、パイプライン
-    # 自体は15分程度で終わるようになった後も、run同士の開始時刻の間隔が3時間以上空く
-    # ケースが観測されたため、混雑を避けるために毎時7分にずらした。
-    - cron: "7 * * * *"
+    # 2時間ごと(毎時7分)。GitHub Actionsの公式ドキュメントによれば、毎時ちょうど(0分)は
+    # 世界中のワークフローのcronが集中して混雑し、実行開始が大きく遅延することがあるため、
+    # 7分にずらしてある。2026-12 v2: 1時間ごと→2時間ごとに変更(config.pyの
+    # UPDATE_INTERVAL_MINUTES=120 と必ず合わせること)。
+    - cron: "7 */2 * * *"
   workflow_dispatch: {}
 
 permissions:
@@ -20,6 +19,8 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    # 実行時間がcronの間隔(2時間)を超えないようにする安全弁(通常は10〜20分程度)。
+    timeout-minutes: 40
     steps:
       - name: Checkout source (main)
         uses: actions/checkout@v4
@@ -52,10 +53,17 @@ jobs:
 
       - name: Run pipeline
         env:
+          # AIのキー。GROQ_API_KEYだけでも動く。GEMINI_API_KEY / OPENROUTER_API_KEYは任意
+          # (未登録なら空文字になり、そのプロバイダは黙ってスキップされる)。
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 pipeline.py
 
+      # 公開(gh-pagesへのデプロイ)は main ブランチで動いたときだけ。本番以外のブランチから
+      # 手動実行(workflow_dispatch)しても、本番サイトを上書きしない(パイプラインの動作確認だけできる)。
       - name: Prepare publish folder
+        if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p _site
           cp index.html _site/
@@ -71,6 +79,7 @@ jobs:
       # gh-pagesブランチに「毎回1コミットだけ」で公開する(force_orphan)。
       # これによりmainのコミット履歴は一切自動更新で汚れない。
       - name: Deploy to gh-pages
+        if: github.ref == 'refs/heads/main'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
