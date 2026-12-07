@@ -630,6 +630,47 @@
           "country": "ドイツ"
         }
       ]
+    },
+    {
+      "id": "evt-5c7d2e9f01",
+      "eventKey": "Nvidia CEO Jensen Huang ousted",
+      "title": "チリ北部で強い地震、各国が速報",
+      "summary": "",
+      "summaryIsHeadlineOnly": true,
+      "location": {
+        "lat": -23.65,
+        "lng": -70.4,
+        "name": "Antofagasta, Chile"
+      },
+      "countriesCount": 5,
+      "sourcesCount": 7,
+      "countries": [
+        "アメリカ",
+        "イギリス",
+        "フランス",
+        "ドイツ",
+        "イタリア"
+      ],
+      "tier": "notable",
+      "rising": false,
+      "firstSeenAt": "2026-12-06T22:07:00Z",
+      "lastSeenAt": "2026-12-07T10:07:00Z",
+      "articles": [
+        {
+          "title": "エヌビディアのCEOが解任と発表",
+          "originalTitle": "Nvidia board ousts CEO Jensen Huang",
+          "url": "https://example.com/events/nvidia-1",
+          "sourceName": "Bloomberg",
+          "country": "アメリカ"
+        },
+        {
+          "title": "Nvidia shares tumble after CEO exit",
+          "originalTitle": "Nvidia shares tumble after CEO exit",
+          "url": "https://example.com/events/nvidia-2",
+          "sourceName": "Financial Times",
+          "country": "イギリス"
+        }
+      ]
     }
   ]
 }

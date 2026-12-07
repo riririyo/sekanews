@@ -11,7 +11,7 @@
     </script>
 
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>せかにゅ - 世界のニュースを地図で</title>
     <meta name="description" content="いま世界が注目している出来事と、日本ではあまり報じられない各地のローカルニュースを、日本語の要約つきで地図から探せる「せかにゅ」。">
 
@@ -55,664 +55,430 @@
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
 
     <style>
-        body { font-family: 'Inter', sans-serif; }
+        /* ==================================================================
+           レイアウトの考え方(2026-12 画面の作り直し)
+           ・地図が主役。画面いっぱいに置き、重ねる部品は「上の細いバー」「出来事の横スクロール帯」
+             「下のシート」の3つだけ。
+           ・スマホ: 下のシート(閉じ/半分/全部)にニュース一覧。地図の下端はシートの「閉じた高さ」で止めるので、
+             Leaflet(OpenStreetMap)のクレジットはシートに隠れない。
+           ・PC(幅900px以上): シートは左の固定パネルになる。
+           ================================================================== */
+        :root {
+            --safe-top: env(safe-area-inset-top, 0px);
+            --safe-bottom: env(safe-area-inset-bottom, 0px);
+            --topbar-h: calc(56px + var(--safe-top));
+            --peek-h: calc(68px + var(--safe-bottom));
+            --panel-w: 400px;
+            --ink: #111827;
+            --ink-sub: #4b5563;
+            --ink-faint: #6b7280;
+            --line: #e5e7eb;
+            --surface: rgba(255, 255, 255, 0.96);
+            --surface-solid: #ffffff;
+            --chip: #f3f4f6;
+        }
+        .dark {
+            --ink: #f3f4f6;
+            --ink-sub: #d1d5db;
+            --ink-faint: #9ca3af;
+            --line: #374151;
+            --surface: rgba(17, 24, 39, 0.96);
+            --surface-solid: #111827;
+            --chip: #1f2937;
+        }
+        * { -webkit-tap-highlight-color: transparent; }
+        html, body { height: 100%; }
+        body { font-family: 'Inter', 'Hiragino Sans', 'Noto Sans JP', sans-serif; color: var(--ink); overscroll-behavior: none; }
+        button { font: inherit; color: inherit; cursor: pointer; }
+        :focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
 
+        /* ---- 地図 ---- */
         #map {
-            height: 100vh;
-            height: 100dvh;
-            width: 100vw;
+            position: fixed;
+            top: 0; left: 0; right: 0;
+            bottom: var(--peek-h);   /* シートを閉じたときの上端まで。クレジットとズームボタンが隠れない */
             z-index: 1;
         }
+        .leaflet-touch .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; }
+        .leaflet-control-attribution { font-size: 11px; }
+        .leaflet-control-attribution a { padding: 0 2px; }
 
-        .custom-marker {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 50%;
-            border: 3px solid white;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
-            transition: transform 0.2s;
-            cursor: pointer;
+        /* ---- 上のバー ---- */
+        #topbar {
+            position: fixed; top: 0; left: 0; right: 0;
+            z-index: 1300;
+            height: var(--topbar-h);
+            padding: var(--safe-top) 8px 0 12px;
+            display: flex; align-items: center; gap: 4px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--line);
+            backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
         }
-        .custom-marker:hover,
-        .custom-marker:focus-visible {
-            transform: scale(1.2);
-            z-index: 1000 !important;
-            outline: none;
+        #brand { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
+        #brand .logo { width: 32px; height: 32px; border-radius: 9px; background: #111827; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
+        .dark #brand .logo { background: #f3f4f6; color: #111827; }
+        #site-title { font-size: 18px; font-weight: 800; line-height: 1; white-space: nowrap; }
+        .tb-btn {
+            height: 44px; min-width: 44px; padding: 0 10px; border: none; border-radius: 22px;
+            background: transparent; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            font-size: 14px; font-weight: 700; flex-shrink: 0; position: relative;
         }
+        .tb-btn i { font-size: 22px; }
+        .tb-btn:hover { background: var(--chip); }
+        .tb-btn.tb-labeled { background: var(--chip); padding: 0 14px 0 12px; }
+        #filter-badge { display: none; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #2563eb; color: #fff; font-size: 12px; line-height: 20px; text-align: center; font-weight: 800; }
+        #filter-badge.on { display: inline-block; }
+        #search-wrap { display: none; flex: 1; min-width: 0; align-items: center; gap: 4px; position: relative; }
+        #search-wrap .mag { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--ink-faint); font-size: 18px; pointer-events: none; }
+        #search-input {
+            width: 100%; height: 44px; padding: 0 14px 0 40px; border-radius: 22px;
+            border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+            font-size: 16px; /* 16px未満だとiPhoneで入力時に画面が拡大される */
+        }
+        #search-input:focus { outline: 2px solid #2563eb; }
+        #topbar.searching #brand, #topbar.searching #search-open, #topbar.searching #filter-btn, #topbar.searching #menu-btn { display: none; }
+        #topbar.searching #search-wrap { display: flex; }
 
-        /* ------------------------------------------------------------------
-           大事件(世界の複数の国のトップニュースに同時に出ている出来事)
-           ・地図上: 国数に応じた大きさの、脈打つ円。ピンのクラスタより手前(eventPane)に描く。
-           ・画面上部: 「いま世界が見ている」の帯(最大5件)
-           ------------------------------------------------------------------ */
+        /* ---- 出来事の帯(上のバーのすぐ下) ---- */
+        #event-strip {
+            position: fixed; left: 0; right: 0; top: var(--topbar-h);
+            z-index: 1100; display: none; pointer-events: none;
+            padding: 6px 0 0;
+        }
+        #event-strip.on { display: block; }
+        #event-strip-head {
+            pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+            margin: 0 0 4px 12px; padding: 0 12px 0 10px; height: 28px; border: none; border-radius: 14px;
+            background: var(--surface); box-shadow: 0 1px 4px rgba(0,0,0,.18);
+            font-size: 12px; font-weight: 800; color: #be123c;
+        }
+        .dark #event-strip-head { color: #fda4af; }
+        #event-strip-head .dot { width: 8px; height: 8px; border-radius: 50%; background: #e11d48; animation: event-dot 1.4s ease-in-out infinite; }
+        #event-strip-head i { font-size: 14px; color: var(--ink-faint); }
+        @keyframes event-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+        #event-strip-list {
+            pointer-events: auto; display: flex; gap: 8px; overflow-x: auto; padding: 2px 12px 10px;
+            scroll-snap-type: x proximity; scroll-padding-left: 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+        }
+        #event-strip-list::-webkit-scrollbar { display: none; }
+        #event-strip.collapsed #event-strip-list { display: none; }
+        .event-chip {
+            flex: 0 0 auto; width: 232px; min-height: 68px; text-align: left;
+            display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 8px 12px;
+            border-radius: 14px; border: none; border-left: 5px solid var(--tier, #e11d48);
+            background: var(--surface-solid); color: var(--ink);
+            box-shadow: 0 2px 8px rgba(0,0,0,.22); scroll-snap-align: start;
+        }
+        .event-chip:hover { box-shadow: 0 3px 12px rgba(0,0,0,.3); }
+        .event-chip-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; }
+        .tier-badge { display: inline-block; padding: 1px 8px; border-radius: 9999px; background: var(--tier, #e11d48); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; white-space: nowrap; }
+        .event-chip-count { color: var(--ink-sub); white-space: nowrap; }
+        .event-chip-rise { color: #b45309; margin-left: auto; white-space: nowrap; font-size: 11px; }
+        .dark .event-chip-rise { color: #fbbf24; }
+        .event-chip-title { font-size: 13px; font-weight: 700; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+        .tier-count { color: var(--tier); }
+        .dark .tier-major .tier-count, .dark .tier-big .tier-count, .dark .tier-count.tier-major, .dark .tier-count.tier-big { color: #fda4af; }
+        .dark .tier-count.tier-notable { color: #fcd34d; }
+        .tier-major { --tier: #9f1239; }
+        .tier-big { --tier: #e11d48; }
+        .tier-notable { --tier: #d97706; }
+
+        /* ---- 地図上の円(出来事)。段階で大きさ・強さが変わる ---- */
         .event-icon { background: none; border: none; }
         .event-pulse {
-            position: relative;
-            border-radius: 50%;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
+            position: relative; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;
             background: radial-gradient(circle, rgba(225, 29, 72, 0.55) 0%, rgba(225, 29, 72, 0.28) 70%, rgba(225, 29, 72, 0.12) 100%);
-            border: 2px solid rgba(225, 29, 72, 0.9);
-            box-shadow: 0 0 18px rgba(225, 29, 72, 0.45);
+            border: 2px solid rgba(225, 29, 72, 0.9); box-shadow: 0 0 18px rgba(225, 29, 72, 0.45);
         }
         .event-pulse.event-major {
             background: radial-gradient(circle, rgba(159, 18, 57, 0.78) 0%, rgba(190, 18, 60, 0.45) 70%, rgba(190, 18, 60, 0.2) 100%);
-            border: 3px solid #be123c;
-            box-shadow: 0 0 30px rgba(190, 18, 60, 0.7);
+            border: 3px solid #be123c; box-shadow: 0 0 30px rgba(190, 18, 60, 0.7);
+        }
+        /* 注目: 小さく、控えめな色と動き(リング1本・ゆっくり) */
+        .event-pulse.event-notable {
+            background: radial-gradient(circle, rgba(217, 119, 6, 0.38) 0%, rgba(217, 119, 6, 0.18) 70%, rgba(217, 119, 6, 0.08) 100%);
+            border: 1.5px solid rgba(180, 83, 9, 0.75); box-shadow: 0 0 8px rgba(217, 119, 6, 0.3);
         }
         .event-pulse:hover, .event-pulse:focus-visible { filter: brightness(1.12); outline: none; }
-        .event-ring {
-            position: absolute;
-            inset: -2px;
-            border-radius: 50%;
-            border: 2px solid rgba(225, 29, 72, 0.8);
-            pointer-events: none;
-            animation: event-pulse 2.4s ease-out infinite;
-        }
+        .event-ring { position: absolute; inset: -2px; border-radius: 50%; border: 2px solid rgba(225, 29, 72, 0.8); pointer-events: none; animation: event-pulse 2.4s ease-out infinite; }
         .event-major .event-ring { border-color: rgba(190, 18, 60, 0.95); animation-duration: 1.7s; }
+        .event-notable .event-ring { border: 1px solid rgba(180, 83, 9, 0.55); animation-duration: 3.6s; }
         .event-ring.event-ring-2 { animation-delay: 1.2s; }
         .event-major .event-ring.event-ring-2 { animation-delay: 0.85s; }
-        @keyframes event-pulse {
-            0% { transform: scale(1); opacity: 0.85; }
-            100% { transform: scale(1.7); opacity: 0; }
-        }
-        .event-core {
-            position: relative;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            line-height: 1.05;
-            color: #fff;
-            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
-            pointer-events: none;
-        }
+        @keyframes event-pulse { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(1.7); opacity: 0; } }
+        .event-notable .event-ring { animation-name: event-pulse-soft; }
+        @keyframes event-pulse-soft { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(1.35); opacity: 0; } }
+        .event-core { position: relative; display: flex; flex-direction: column; align-items: center; line-height: 1.05; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); pointer-events: none; }
         .event-core b { font-size: 18px; font-weight: 800; }
         .event-core small { font-size: 9px; font-weight: 700; }
+        .event-notable .event-core b { font-size: 13px; }
+        .event-notable .event-core small { font-size: 8px; }
         @media (prefers-reduced-motion: reduce) {
             .event-ring { animation: none; opacity: 0.35; }
+            #event-strip-head .dot { animation: none; }
         }
 
-        #event-banner {
-            display: none;
-            margin-bottom: 8px;
-            border-radius: 16px;
-            padding: 8px 10px 10px;
-            background: rgba(159, 18, 57, 0.94);
-            color: #fff;
-            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
-        }
-        #event-banner.event-banner-on { display: block; }
-        .event-banner-head {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 12px;
-            font-weight: 800;
-            margin-bottom: 6px;
-        }
-        .event-banner-dot {
-            width: 8px; height: 8px;
-            border-radius: 50%;
-            background: #fda4af;
-            animation: event-dot 1.4s ease-in-out infinite;
-        }
-        @keyframes event-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
-        @media (prefers-reduced-motion: reduce) { .event-banner-dot { animation: none; } }
-        #event-banner-list {
-            display: flex;
-            gap: 8px;
-            overflow-x: auto;
-            padding-bottom: 2px;
-            scroll-snap-type: x proximity;
-            -webkit-overflow-scrolling: touch;
-        }
-        #event-banner-list::-webkit-scrollbar { display: none; }
-        .event-chip {
-            flex: 0 0 auto;
-            max-width: 82%;
-            min-width: 0;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 10px;
-            border-radius: 12px;
-            border: none;
-            cursor: pointer;
-            text-align: left;
-            font: inherit;
-            color: #fff;
-            background: rgba(255, 255, 255, 0.16);
-            scroll-snap-align: start;
-        }
-        .event-chip:hover, .event-chip:focus-visible { background: rgba(255, 255, 255, 0.28); outline: none; }
-        .event-chip-count {
-            flex-shrink: 0;
-            font-size: 11px;
-            font-weight: 800;
-            padding: 2px 7px;
-            border-radius: 9999px;
-            background: #fff;
-            color: #9f1239;
-            white-space: nowrap;
-        }
-        .event-chip-title {
-            min-width: 0;
-            font-size: 12px;
-            font-weight: 700;
-            line-height: 1.3;
-            overflow: hidden;
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            word-break: break-word;
-        }
-        .event-chip-rise { font-size: 10px; font-weight: 800; color: #fde68a; white-space: nowrap; }
-        .portal-event-card { cursor: pointer; transition: box-shadow 0.15s, transform 0.15s; }
-        .portal-event-card:hover { box-shadow: 0 6px 18px rgba(0,0,0,0.12); transform: translateY(-1px); }
-
-        /* おすすめニュースの流れる帯(地図の最上部)。地図を見ている間も
-           「今おすすめの記事」が横に流れ続け、クリックでその場所へ飛んで記事を開く。 */
-        #ticker {
-            position: fixed;
-            top: 0; left: 0; right: 0;
-            height: 36px;
-            z-index: 1100;
-            display: none;
-            align-items: center;
-            background: rgba(17, 24, 39, 0.92);
-            color: #fff;
-            font-size: 12px;
-        }
-        #ticker.ticker-on { display: flex; }
-        .ticker-label {
-            flex-shrink: 0;
-            height: 100%;
-            padding: 0 12px;
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            font-weight: 800;
-            background: #ec4899;
-        }
-        .ticker-viewport { flex: 1; min-width: 0; height: 100%; overflow: hidden; }
-        #ticker-track {
-            display: inline-flex;
-            align-items: center;
-            height: 100%;
-            white-space: nowrap;
-            animation: ticker-scroll var(--ticker-duration, 150s) linear infinite;
-        }
-        #ticker:hover #ticker-track,
-        #ticker:focus-within #ticker-track { animation-play-state: paused; }
-        @keyframes ticker-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-        .ticker-item {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            height: 100%;
-            padding: 0 18px;
-            color: inherit;
-            background: none;
-            border: none;
-            cursor: pointer;
-            font: inherit;
-            font-weight: 600;
-        }
-        .ticker-item:hover, .ticker-item:focus-visible { background: rgba(255, 255, 255, 0.12); outline: none; }
-        .ticker-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-        .ticker-place { color: #9ca3af; font-weight: 400; }
-        @media (prefers-reduced-motion: reduce) {
-            #ticker-track { animation: none; }
-            .ticker-viewport { overflow-x: auto; }
-        }
-
-        .overlay-ui {
-            position: absolute;
-            top: 48px;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 1000;
-            pointer-events: auto;
-        }
-
-        #sidebar-panel {
-            position: fixed;
-            top: 0;
-            height: 100vh;
-            height: 100dvh;
-            width: 420px;
-            max-width: 90vw;
-            background-color: rgba(255, 255, 255, 0.98);
-            box-shadow: 0 0 30px rgba(0, 0, 0, 0.2);
-            z-index: 2000;
-            transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s;
-            overflow-y: auto;
-        }
-        .dark #sidebar-panel { background-color: rgba(17, 24, 39, 0.98); }
-        #sidebar-panel.left-side { left: 0; transform: translateX(-110%); }
-        #sidebar-panel.left-side.sidebar-visible { transform: translateX(0); }
-        #sidebar-panel.right-side { right: 0; transform: translateX(110%); }
-        #sidebar-panel.right-side.sidebar-visible { transform: translateX(0); }
-
-        .close-button {
-            position: absolute;
-            top: 1rem;
-            right: 1rem;
-            background: rgba(0, 0, 0, 0.05);
-            border-radius: 50%;
-            width: 36px;
-            height: 36px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            transition: background 0.2s;
-        }
-        .close-button:hover, .close-button:focus-visible {
-            background: rgba(0, 0, 0, 0.1);
-        }
-        .dark .close-button { background: rgba(255, 255, 255, 0.08); color: #e5e7eb; }
-        .dark .close-button:hover, .dark .close-button:focus-visible { background: rgba(255, 255, 255, 0.16); }
-
-        .rich-tooltip {
-            background: white !important;
-            border: none !important;
-            border-radius: 12px !important;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.1) !important;
-            padding: 8px 12px !important;
-            font-family: 'Inter', sans-serif;
-            font-weight: 600;
-            color: #1f2937;
-        }
+        .rich-tooltip { background: white !important; border: none !important; border-radius: 12px !important; box-shadow: 0 4px 15px rgba(0,0,0,0.1) !important; padding: 8px 12px !important; font-weight: 600; color: #1f2937; max-width: 260px; white-space: normal !important; }
         .rich-tooltip::before { display: none; }
         .dark .rich-tooltip { background: #1f2937 !important; color: #f3f4f6; }
 
-        #status-banner {
-            position: absolute;
-            bottom: calc(20px + env(safe-area-inset-bottom));
-            right: 20px;
-            z-index: 1000;
-            font-size: 11px;
-            color: #6b7280;
-            background: rgba(255,255,255,0.9);
-            padding: 6px 10px;
-            border-radius: 8px;
-            max-width: 260px;
-            display: none;
+        /* ---- 下のシート(PCでは左のパネル) ---- */
+        #sheet {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 1200;
+            height: var(--peek-h);
+            display: flex; flex-direction: column;
+            background: var(--surface-solid);
+            border-radius: 18px 18px 0 0;
+            box-shadow: 0 -4px 20px rgba(0,0,0,.2);
+            overflow: hidden;
+            transition: height .28s cubic-bezier(.2,.8,.2,1);
         }
-        #status-banner.stale {
-            color: #b45309;
-            background: rgba(255, 251, 235, 0.95);
-            font-weight: 700;
+        #sheet.dragging { transition: none; }
+        #sheet-grab { flex-shrink: 0; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+        #sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: #9ca3af; margin: 8px auto 2px; opacity: .7; }
+        #sheet-head { width: 100%; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; border: none; background: none; text-align: left; }
+        #sheet-head .ico { font-size: 22px; color: var(--ink-sub); }
+        #peek-label { flex: 1; min-width: 0; font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #peek-label b { font-size: 18px; }
+        #sheet-toggle { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border-radius: 18px; background: var(--chip); font-size: 13px; font-weight: 800; color: var(--ink-sub); white-space: nowrap; }
+        #sheet-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        #sheet-tabs { flex-shrink: 0; display: flex; gap: 6px; scroll-padding: 0 12px; padding: 4px 12px 8px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+        #sheet-tabs::-webkit-scrollbar { display: none; }
+        .seg {
+            flex: 1 1 auto; height: 44px; padding: 0 10px; border: none; border-radius: 22px; background: var(--chip); color: var(--ink-sub);
+            font-size: 14px; font-weight: 800; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
         }
-        .dark #status-banner { background: rgba(31,41,55,0.92); color: #d1d5db; }
-        .dark #status-banner.stale { background: rgba(120,53,15,0.35); color: #fbbf24; }
+        .seg small { font-size: 12px; font-weight: 700; opacity: .75; }
+        .seg[aria-selected="true"] { background: #111827; color: #fff; }
+        .dark .seg[aria-selected="true"] { background: #f3f4f6; color: #111827; }
+        #sheet-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 8px 12px calc(16px + var(--safe-bottom)); }
+        .list-note { font-size: 13px; color: var(--ink-faint); padding: 4px 4px 10px; line-height: 1.6; }
+        .list-note.stale { color: #b45309; font-weight: 700; }
+        .news-row {
+            display: flex; gap: 12px; align-items: flex-start; width: 100%; min-height: 64px; text-align: left;
+            padding: 12px 8px; border: none; border-bottom: 1px solid var(--line); background: none;
+            border-left: 5px solid var(--genre, #9ca3af); border-radius: 0; padding-left: 12px; margin-bottom: 0;
+        }
+        .news-row:hover { background: var(--chip); }
+        .news-row-main { flex: 1; min-width: 0; }
+        .news-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: var(--ink-faint); margin-bottom: 4px; }
+        .news-row-meta .genre { font-weight: 800; color: var(--genre-ink, var(--ink-sub)); }
+        .news-row-title { font-size: 15px; font-weight: 700; line-height: 1.45; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        .news-row-thumb { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; flex-shrink: 0; background: var(--chip); }
+        .pr-tag { font-size: 11px; font-weight: 800; color: #b45309; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+        .event-row { border-left-color: var(--tier, #e11d48); }
+        .more-btn { width: 100%; height: 48px; margin-top: 10px; border: none; border-radius: 12px; background: var(--chip); font-weight: 800; font-size: 14px; }
+        .empty-state { text-align: center; padding: 36px 16px; color: var(--ink-faint); font-size: 14px; line-height: 1.7; }
+        .empty-state button { margin-top: 12px; height: 44px; padding: 0 20px; border-radius: 22px; border: none; background: #111827; color: #fff; font-weight: 800; }
+        .dark .empty-state button { background: #f3f4f6; color: #111827; }
+        #sheet-foot { margin-top: 20px; padding: 14px 4px 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-faint); line-height: 1.9; display: flex; flex-wrap: wrap; gap: 0 14px; }
+        #sheet-foot a { text-decoration: underline; padding: 6px 0; display: inline-block; }
 
-        #last-updated {
-            position: absolute;
-            bottom: calc(20px + env(safe-area-inset-bottom));
-            left: 20px;
-            z-index: 1000;
-            font-size: 11px;
-            color: #6b7280;
-            background: rgba(255,255,255,0.85);
-            padding: 5px 10px;
-            border-radius: 8px;
-            display: none;
-            line-height: 1.5;
+        /* ---- 詳細(スマホは画面いっぱいのシート、PCは左のパネル) ---- */
+        #detail {
+            position: fixed; left: 0; right: 0; bottom: 0; top: calc(var(--safe-top) + 8px); z-index: 2000;
+            background: var(--surface-solid); border-radius: 18px 18px 0 0;
+            box-shadow: 0 -4px 30px rgba(0,0,0,.3);
+            display: flex; flex-direction: column;
+            transform: translateY(105%); visibility: hidden;
+            transition: transform .32s cubic-bezier(.2,.8,.2,1), visibility 0s linear .32s;
         }
-        .dark #last-updated { background: rgba(31,41,55,0.85); color: #9ca3af; }
+        #detail.open { transform: none; visibility: visible; transition: transform .32s cubic-bezier(.2,.8,.2,1); }
+        #detail-bar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px 8px; border-bottom: 1px solid var(--line); }
+        .back-btn { height: 44px; padding: 0 16px 0 10px; border: none; border-radius: 22px; background: var(--chip); font-size: 15px; font-weight: 800; display: inline-flex; align-items: center; gap: 6px; }
+        #detail-content { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 16px 16px calc(28px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 20px; }
+        .btn-primary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 14px; background: #111827; color: #fff; font-weight: 800; font-size: 16px; }
+        .dark .btn-primary { background: #f3f4f6; color: #111827; }
+        .btn-sub { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; border: none; border-radius: 12px; background: var(--chip); color: var(--ink-sub); font-weight: 800; font-size: 14px; }
+        .btn-sub.saved { background: #fef3c7; color: #b45309; }
+        .dark .btn-sub.saved { background: rgba(120,53,15,.45); color: #fcd34d; }
 
-        #footer-links {
-            position: absolute;
-            bottom: calc(6px + env(safe-area-inset-bottom));
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 900;
-            font-size: 10px;
-            color: #9ca3af;
-            display: flex;
-            gap: 10px;
-            align-items: center;
-            pointer-events: auto;
+        /* ---- 絞り込みシート・メニュー ---- */
+        #overlay { position: fixed; inset: 0; z-index: 2050; background: rgba(0,0,0,.4); display: none; }
+        #overlay.on { display: block; }
+        #filter-sheet {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 2100; max-height: calc(100dvh - var(--safe-top) - 24px);
+            display: flex; flex-direction: column; background: var(--surface-solid); border-radius: 18px 18px 0 0;
+            box-shadow: 0 -4px 30px rgba(0,0,0,.3);
+            transform: translateY(105%); visibility: hidden; transition: transform .3s cubic-bezier(.2,.8,.2,1), visibility 0s linear .3s;
         }
-        #footer-links a { color: inherit; text-decoration: underline; }
-        #footer-links a.advertise-link { color: #d97706; font-weight: 700; text-decoration: none; }
-        .dark #footer-links { color: #6b7280; }
-        .dark #footer-links a.advertise-link { color: #fbbf24; }
+        #filter-sheet.open { transform: none; visibility: visible; transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+        #filter-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 20px; border-bottom: 1px solid var(--line); }
+        #filter-head h2 { font-size: 18px; font-weight: 800; }
+        #filter-body { overflow-y: auto; padding: 8px 16px 16px; -webkit-overflow-scrolling: touch; }
+        .f-sec h3 { font-size: 13px; font-weight: 800; color: var(--ink-faint); margin: 16px 0 8px; }
+        .f-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .f-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+        .fchip {
+            min-height: 44px; padding: 0 14px; border: 2px solid transparent; border-radius: 22px; background: var(--chip); color: var(--ink);
+            font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; text-align: left;
+        }
+        .fchip .sw { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+        .fchip small { margin-left: auto; font-size: 12px; opacity: .65; font-weight: 700; }
+        .fchip[aria-pressed="true"] { border-color: #2563eb; background: rgba(37, 99, 235, .12); }
+        #filter-foot { display: flex; gap: 10px; padding: 10px 16px calc(12px + var(--safe-bottom)); border-top: 1px solid var(--line); }
+        #filter-foot button { height: 48px; border: none; border-radius: 24px; font-weight: 800; font-size: 15px; }
+        #filter-reset { padding: 0 20px; background: var(--chip); }
+        #filter-apply { flex: 1; background: #111827; color: #fff; }
+        .dark #filter-apply { background: #f3f4f6; color: #111827; }
+        #menu {
+            position: fixed; top: calc(var(--topbar-h) + 6px); right: 8px; z-index: 2100; width: min(320px, calc(100vw - 16px));
+            background: var(--surface-solid); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.3);
+            padding: 6px; display: none;
+        }
+        #menu.open { display: block; }
+        .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border: none; background: none; border-radius: 10px; font-size: 15px; font-weight: 700; text-align: left; }
+        .menu-item:hover { background: var(--chip); }
+        .menu-item i { font-size: 22px; color: var(--ink-sub); }
+        .menu-note { padding: 8px 12px; font-size: 12px; color: var(--ink-faint); line-height: 1.7; border-top: 1px solid var(--line); margin-top: 4px; }
+        .menu-note a { text-decoration: underline; }
 
-        #loading-overlay {
-            position: absolute;
-            inset: 0;
-            z-index: 1500;
-            background: rgba(255,255,255,0.85);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700;
-            color: #4b5563;
-            gap: 10px;
-        }
+        /* ---- 読み込み中・お知らせ ---- */
+        #loading-overlay { position: fixed; inset: 0; z-index: 3500; background: rgba(255,255,255,0.85); display: flex; align-items: center; justify-content: center; font-weight: 700; color: #4b5563; gap: 10px; }
         .dark #loading-overlay { background: rgba(17,24,39,0.9); color: #e5e7eb; }
-        .spinner {
-            width: 20px; height: 20px;
-            border: 3px solid #d1d5db;
-            border-top-color: #4b5563;
-            border-radius: 50%;
-            animation: spin 0.8s linear infinite;
-        }
+        .spinner { width: 20px; height: 20px; border: 3px solid #d1d5db; border-top-color: #4b5563; border-radius: 50%; animation: spin 0.8s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
+        .pin-toast { position: fixed; top: calc(var(--topbar-h) + 12px); left: 50%; transform: translateX(-50%); background: #111827; color: white; padding: 10px 18px; border-radius: 9999px; font-size: 13px; font-weight: 700; z-index: 3000; box-shadow: 0 4px 15px rgba(0,0,0,0.25); opacity: 0; transition: opacity 0.4s ease; pointer-events: none; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
-        .sr-only {
-            position: absolute;
-            width: 1px; height: 1px;
-            padding: 0; margin: -1px;
-            overflow: hidden;
-            clip: rect(0,0,0,0);
-            white-space: nowrap;
-            border: 0;
-        }
+        @media (max-width: 899px) { #sheet.sheet-peek #sheet-body { visibility: hidden; } }
 
-        .pin-toast {
-            position: fixed;
-            top: 120px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #111827;
-            color: white;
-            padding: 8px 18px;
-            border-radius: 9999px;
-            font-size: 12px;
-            font-weight: 700;
-            z-index: 3000;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.25);
-            opacity: 0;
-            transition: opacity 0.4s ease;
-            pointer-events: none;
+        /* ---- PC(幅900px以上): シートは左のパネル、詳細はその上に重ねる ---- */
+        @media (min-width: 900px) {
+            :root { --topbar-h: 60px; }
+            #map { top: var(--topbar-h); left: var(--panel-w); bottom: 0; }
+            #topbar { padding: 0 16px 0 20px; gap: 8px; }
+            #search-wrap { display: flex; flex: 0 1 320px; margin-left: 12px; }
+            #search-open { display: none; }
+            #brand { margin-right: 0; }
+            #topbar-spacer { flex: 1; }
+            #search-close { display: none; }
+            #sheet { top: var(--topbar-h); left: 0; right: auto; width: var(--panel-w); height: auto !important; border-radius: 0; box-shadow: 2px 0 12px rgba(0,0,0,.12); border-right: 1px solid var(--line); transition: none; }
+            #sheet-handle, #sheet-toggle { display: none; }
+            #sheet-grab { cursor: default; touch-action: auto; }
+            #sheet-head { cursor: default; pointer-events: none; height: 48px; }
+            #sheet-handle { margin: 0; }
+            #sheet-body { display: flex !important; }
+            #event-strip { left: var(--panel-w); top: var(--topbar-h); }
+            .event-chip { width: 260px; }
+            #detail { left: 0; right: auto; top: var(--topbar-h); width: var(--panel-w); border-radius: 0; transform: translateX(-105%); box-shadow: 4px 0 24px rgba(0,0,0,.25); }
+            #detail.open { transform: none; }
+            #filter-sheet { left: 50%; right: auto; bottom: auto; top: 50%; width: 560px; max-height: 80vh; border-radius: 18px; transform: translate(-50%, -40%); opacity: 0; }
+            #filter-sheet.open { transform: translate(-50%, -50%); opacity: 1; }
+            .pin-toast { left: calc(50% + 200px); }
         }
-
-        /* ヘッダーカードの折りたたみ(スマホでニュース地図を隠さないように、
-           上へスライドして隠せるようにする)。 */
-        #header-card {
-            max-height: 600px;
-            overflow: hidden;
-            transition: max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease, margin 0.3s ease;
-        }
-        #header-card.collapsed {
-            max-height: 0;
-            opacity: 0;
-            padding-top: 0;
-            padding-bottom: 0;
-            margin: 0;
-            border-width: 0;
-            pointer-events: none;
-        }
-        #header-toggle {
-            display: block;
-            width: 44px;
-            height: 22px;
-            margin: 0 auto;
-            border-radius: 0 0 14px 14px;
-            background: rgba(255,255,255,0.9);
-            border: 1px solid #e5e7eb;
-            border-top: none;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
-            color: #6b7280;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .dark #header-toggle { background: rgba(31,41,55,0.92); border-color: #374151; color: #9ca3af; }
-        #header-toggle i { transition: transform 0.3s ease; }
-        #header-toggle.collapsed i { transform: rotate(180deg); }
-
-        /* サイドバー内のボタン類が、スマホのブラウザ下部バーに隠れて押せなくなるのを防ぐ */
-        #sidebar-content {
-            padding-bottom: calc(24px + env(safe-area-inset-bottom));
-        }
-
-        /* ポータル(総合ニュース一覧)パネル: アクセス直後にヤフーニュース的な
-           見出し一覧をまず見せ、「普通のニュースサイト」らしい第一印象にするための
-           全画面パネル。地図より手前・広告オーバーレイと個別記事サイドバーより奥。 */
-        #portal-panel {
-            position: fixed;
-            inset: 0;
-            z-index: 1400;
-            overflow-y: auto;
-            background: #f9fafb;
-        }
-        .dark #portal-panel { background: #0f172a; }
-        #portal-panel.portal-hidden { display: none; }
-        #portal-tabs, #portal-regions, #portal-countries {
-            display: flex;
-            gap: 8px;
-            overflow-x: auto;
-            padding: 4px 2px 10px;
-            -webkit-overflow-scrolling: touch;
-        }
-        #portal-tabs::-webkit-scrollbar,
-        #portal-regions::-webkit-scrollbar,
-        #portal-countries::-webkit-scrollbar { display: none; }
-        .portal-row-label {
-            flex-shrink: 0;
-            align-self: center;
-            font-size: 11px;
-            font-weight: 800;
-            color: #9ca3af;
-        }
-        .portal-tab {
-            flex-shrink: 0;
-            font-size: 12px;
-            font-weight: 700;
-            padding: 6px 14px;
-            border-radius: 9999px;
-            background: rgba(0,0,0,0.05);
-            color: #4b5563;
-            white-space: nowrap;
-            cursor: pointer;
-            border: none;
-        }
-        .dark .portal-tab { background: rgba(255,255,255,0.08); color: #d1d5db; }
-        .portal-tab.portal-tab-active { background: #111827; color: white; }
-        .dark .portal-tab.portal-tab-active { background: #f3f4f6; color: #111827; }
-
-        .portal-featured-card, .portal-list-item {
-            cursor: pointer;
-            transition: box-shadow 0.15s, transform 0.15s;
-        }
-        .portal-featured-card:hover, .portal-list-item:hover {
-            box-shadow: 0 6px 18px rgba(0,0,0,0.12);
-            transform: translateY(-1px);
-        }
-
-
-        /* ポータル内のミニ地図プレビュー: 地図機能の存在に気づかれないまま
-           使われなくなるのを防ぐため、総合パネルの中に常に小さい地図を表示しておき、
-           クリックすると地図全画面表示へ拡大アニメーションで遷移する。 */
-        #portal-map-preview-card {
-            position: relative;
-            height: 140px;
-            border-radius: 16px;
-            overflow: hidden;
-            cursor: pointer;
-            margin-bottom: 16px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-            transition: top 0.45s cubic-bezier(0.4,0,0.2,1), left 0.45s cubic-bezier(0.4,0,0.2,1),
-                        width 0.45s cubic-bezier(0.4,0,0.2,1), height 0.45s cubic-bezier(0.4,0,0.2,1),
-                        border-radius 0.45s cubic-bezier(0.4,0,0.2,1);
-        }
-        #portal-map-preview-card.portal-map-expanding {
-            position: fixed;
-            z-index: 1450;
-        }
-        #portal-map-preview { width: 100%; height: 100%; }
-        #portal-map-preview-label {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            background: rgba(17,24,39,0.35);
-            color: white;
-            font-weight: 800;
-            font-size: 13px;
-            pointer-events: none;
-            z-index: 10;
-        }
-
     </style>
 </head>
-<body class="bg-gray-100 dark:bg-gray-900 overflow-hidden relative">
-    <!-- おすすめニュースの流れる帯(データ読み込み後にJSで中身を作る) -->
-    <div id="ticker" role="region" aria-label="おすすめニュース">
-        <div class="ticker-label"><i class="ph-fill ph-sparkle" aria-hidden="true"></i> おすすめ</div>
-        <div class="ticker-viewport"><div id="ticker-track"></div></div>
-    </div>
-
-    <!-- ヘッダーUI -->
-    <div class="overlay-ui w-[92%] max-w-2xl">
-        <!-- 大事件の帯(大事件が0件のときは出さない。中身はJSで作る) -->
-        <div id="event-banner" role="region" aria-label="いま世界が見ている出来事">
-            <div class="event-banner-head"><span class="event-banner-dot" aria-hidden="true"></span><span>いま世界が見ている</span></div>
-            <div id="event-banner-list"></div>
+<body class="bg-gray-100 dark:bg-gray-900">
+    <!-- 上のバー: サイト名・検索・絞り込み・メニューだけ -->
+    <header id="topbar">
+        <div id="brand">
+            <span class="logo" aria-hidden="true"><i class="ph ph-globe-hemisphere-west"></i></span>
+            <h1 id="site-title">せかにゅ</h1>
         </div>
-        <div id="header-card" class="bg-white/90 dark:bg-gray-800/90 backdrop-blur-md rounded-2xl shadow-lg p-4 flex flex-col gap-3 border border-gray-200 dark:border-gray-700">
-            <div class="flex flex-col md:flex-row items-center justify-between gap-3">
-                <div class="flex items-center gap-3 w-full md:w-auto">
-                    <div class="bg-black text-white p-2 rounded-lg shrink-0">
-                        <i class="ph ph-globe-hemisphere-west text-2xl"></i>
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <h1 id="site-title" class="text-lg font-bold leading-tight text-gray-900 dark:text-gray-100">せかにゅ</h1>
-                        <p id="site-subtitle" class="text-xs text-gray-500 dark:text-gray-400">世界のいまと、遠い街のローカルニュース</p>
-                        <p id="today-date" class="text-[11px] text-gray-400 dark:text-gray-500"></p>
-                    </div>
-                    <button id="theme-toggle" type="button" onclick="toggleTheme()"
-                            class="shrink-0 w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-                            aria-label="ダーク/ライト表示切替">
-                        <i class="ph ph-moon text-lg" aria-hidden="true"></i>
-                    </button>
-                    <button id="portal-reopen-btn" type="button" onclick="openPortal()"
-                            class="shrink-0 w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-                            aria-label="ニュース一覧を開く">
-                        <i class="ph ph-newspaper text-lg" aria-hidden="true"></i>
-                    </button>
-                    <a id="support-link" href="#" target="_blank" rel="noopener noreferrer"
-                       class="hidden shrink-0 ml-1 text-[11px] font-bold text-pink-500 hover:text-pink-600 items-center gap-1">
-                        <i class="ph-fill ph-heart" aria-hidden="true"></i> 応援する
-                    </a>
-                </div>
-                <div class="w-full md:w-52 shrink-0">
-                    <div class="relative">
-                        <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm" aria-hidden="true"></i>
-                        <input id="search-input" type="text" placeholder="キーワード検索..."
-                               class="w-full pl-8 pr-3 py-1.5 text-xs rounded-full border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
-                               aria-label="ニュースをキーワードで検索">
-                    </div>
-                </div>
-            </div>
-
-            <!-- 凡例(データから動的に生成。クリックでジャンルの表示/非表示を切り替え) -->
-            <div id="legend-container" class="flex flex-wrap gap-2 text-xs font-semibold justify-center md:justify-end"></div>
+        <div id="search-wrap">
+            <i class="ph ph-magnifying-glass mag" aria-hidden="true"></i>
+            <input id="search-input" type="search" enterkeyhint="search" autocomplete="off" placeholder="キーワードで探す" aria-label="ニュースをキーワードで検索">
+            <button id="search-close" type="button" class="tb-btn" onclick="closeSearch()" aria-label="検索をやめる"><i class="ph ph-x" aria-hidden="true"></i></button>
         </div>
-        <button id="header-toggle" type="button" onclick="toggleHeader()" aria-label="ヘッダーの表示/非表示を切り替え">
-            <i class="ph ph-caret-up text-sm" aria-hidden="true"></i>
+        <span id="topbar-spacer"></span>
+        <button id="search-open" type="button" class="tb-btn" onclick="openSearch()" aria-label="キーワードで検索">
+            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
         </button>
-    </div>
+        <button id="filter-btn" type="button" class="tb-btn tb-labeled" onclick="openFilter()" aria-haspopup="dialog">
+            <i class="ph ph-sliders-horizontal" aria-hidden="true"></i><span>絞り込み</span><b id="filter-badge" aria-hidden="true"></b>
+        </button>
+        <button id="menu-btn" type="button" class="tb-btn" onclick="toggleMenu()" aria-label="メニュー" aria-haspopup="true" aria-expanded="false">
+            <i class="ph ph-list" aria-hidden="true"></i>
+        </button>
+    </header>
 
-    <!-- 地図コンテナ -->
+    <!-- 出来事の帯(0件のときは出さない。中身はJSで作る) -->
+    <section id="event-strip" aria-label="いま世界が見ている出来事">
+        <button id="event-strip-head" type="button" onclick="toggleEventStrip()" aria-expanded="true">
+            <span class="dot" aria-hidden="true"></span><span>いま世界が見ている</span><i class="ph ph-caret-up" aria-hidden="true"></i>
+        </button>
+        <div id="event-strip-list"></div>
+    </section>
+
+    <!-- 地図 -->
     <div id="map" role="application" aria-label="世界のニュース地図"></div>
 
-    <!-- ポータル(総合ニュース一覧)パネル。アクセス直後はまずここが表示され、
-         普通のニュースサイトのように見出しがすぐ読める。「地図でさがす」で地図表示に切替可能。 -->
-    <div id="portal-panel" class="portal-hidden">
-        <div class="max-w-3xl mx-auto px-4 pt-6 pb-16" style="padding-top: calc(1.5rem + env(safe-area-inset-top));">
-            <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
-                <div>
-                    <h2 class="text-xl font-extrabold text-gray-900 dark:text-gray-100">せかにゅ 総合</h2>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">世界で大きく報じられている出来事と、日本ではあまり報じられない各地のニュース</p>
-                </div>
-                <div class="flex items-center gap-2">
-                    <button id="portal-theme-toggle" type="button" onclick="toggleTheme()"
-                            class="w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-                            aria-label="ダーク/ライト表示切替">
-                        <i class="ph ph-moon text-lg" aria-hidden="true"></i>
-                    </button>
-                    <button id="portal-bookmark-toggle" type="button" onclick="togglePortalBookmarkedOnly()"
-                            class="w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-                            aria-label="保存済みのニュースだけ表示">
-                        <i class="ph ph-bookmark-simple text-lg" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" onclick="closePortal()"
-                            class="shrink-0 flex items-center gap-1.5 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-xs font-bold px-4 py-2 rounded-full hover:opacity-90 transition-opacity">
-                        <i class="ph ph-map-trifold text-base" aria-hidden="true"></i> 地図でさがす
-                    </button>
+    <!-- 下のシート(PCでは左のパネル): 閉じた状態でも「この範囲のニュース N件」が見える -->
+    <section id="sheet" aria-label="ニュース一覧">
+        <div id="sheet-grab">
+            <div id="sheet-handle" aria-hidden="true"></div>
+            <button id="sheet-head" type="button" aria-expanded="false" aria-controls="sheet-body" onclick="sheetHeadTap()">
+                <i class="ph ph-list-bullets ico" aria-hidden="true"></i>
+                <span id="peek-label">この範囲のニュース <b>0件</b></span>
+                <span id="sheet-toggle"><span id="sheet-toggle-text">一覧をひらく</span><i class="ph ph-caret-up" aria-hidden="true"></i></span>
+            </button>
+        </div>
+        <div id="sheet-body">
+            <div id="sheet-tabs" role="tablist" aria-label="一覧の切り替え"></div>
+            <div id="sheet-scroll">
+                <div id="list-note"></div>
+                <div id="sheet-list"></div>
+                <div id="sheet-foot">
+                    <span id="last-updated"></span>
+                    <a href="info.html#terms" target="_blank" rel="noopener noreferrer">利用規約・プライバシー</a>
+                    <span>和訳・要約は自動作成 / 個人運営</span>
+                    <span>地図 &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</span>
                 </div>
             </div>
-            <div class="relative mb-4">
-                <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm" aria-hidden="true"></i>
-                <input id="portal-search-input" type="text" placeholder="キーワード検索..."
-                       class="w-full pl-8 pr-3 py-2 text-xs rounded-full border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400"
-                       aria-label="ニュースをキーワードで検索">
-            </div>
-            <div id="portal-map-preview-card" onclick="expandPortalMap(event)" role="button" tabindex="0"
-                 onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();expandPortalMap(event);}">
-                <div id="portal-map-preview"></div>
-                <div id="portal-map-preview-label"><i class="ph ph-map-trifold text-base" aria-hidden="true"></i> 地図でさがす</div>
-            </div>
-            <div id="portal-events" class="mb-5"></div>
-            <div id="portal-tabs"></div>
-            <div id="portal-regions"></div>
-            <div id="portal-countries"></div>
-            <div id="portal-featured" class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6"></div>
-            <div id="portal-list" class="space-y-3"></div>
-            <div class="flex items-center justify-center gap-3 text-[10px] text-gray-400 dark:text-gray-500 mt-8 pb-2 flex-wrap">
-                <a href="info.html#terms" target="_blank" rel="noopener noreferrer" class="underline">利用規約・プライバシー</a>
-                <span title="見出しの和訳と要約は自動で作っています。誤訳や誤りを含む場合があります。大学生が個人で運営しています。">和訳・要約は自動作成 / 個人運営</span>
-            </div>
+        </div>
+    </section>
+
+    <!-- 詳細(ニュース・出来事) -->
+    <div id="detail" role="dialog" aria-modal="true" aria-label="詳細" aria-hidden="true">
+        <div id="detail-bar">
+            <button type="button" class="back-btn" onclick="closeDetail()"><i class="ph ph-arrow-left" aria-hidden="true"></i> 戻る</button>
+        </div>
+        <div id="detail-content"></div>
+    </div>
+
+    <!-- 絞り込みシート -->
+    <div id="overlay" onclick="closeOverlays()"></div>
+    <div id="filter-sheet" role="dialog" aria-modal="true" aria-labelledby="filter-title" aria-hidden="true">
+        <div id="filter-head">
+            <h2 id="filter-title">絞り込み</h2>
+            <button type="button" class="back-btn" onclick="closeFilter()"><i class="ph ph-x" aria-hidden="true"></i> 閉じる</button>
+        </div>
+        <div id="filter-body">
+            <div class="f-sec"><h3>ジャンル(複数えらべます)</h3><div id="legend-container" class="f-grid"></div></div>
+            <div class="f-sec"><h3>地域</h3><div id="region-container" class="f-wrap"></div></div>
+            <div class="f-sec" id="country-sec"><h3>国</h3><div id="country-container" class="f-wrap"></div></div>
+        </div>
+        <div id="filter-foot">
+            <button type="button" id="filter-reset" onclick="resetFilters()">リセット</button>
+            <button type="button" id="filter-apply" onclick="closeFilter()">0件を見る</button>
         </div>
     </div>
 
-    <!-- 読み込み中オーバーレイ -->
+    <!-- メニュー -->
+    <div id="menu" role="menu" aria-label="メニュー">
+        <button type="button" class="menu-item" role="menuitem" id="theme-toggle" onclick="toggleTheme()">
+            <i class="ph ph-moon" aria-hidden="true"></i><span id="theme-label">ダークモードにする</span>
+        </button>
+        <a id="support-link" href="#" target="_blank" rel="noopener noreferrer" class="menu-item" style="display:none" role="menuitem">
+            <i class="ph-fill ph-heart" aria-hidden="true"></i><span>応援する</span>
+        </a>
+        <a class="menu-item" role="menuitem" href="info.html#terms" target="_blank" rel="noopener noreferrer">
+            <i class="ph ph-info" aria-hidden="true"></i><span>利用規約・プライバシー</span>
+        </a>
+        <div class="menu-note">
+            <div id="menu-updated"></div>
+            <div>和訳・要約は自動作成です。誤りを含む場合があります。大学生が個人で運営しています。</div>
+            <div>地図 &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</div>
+        </div>
+    </div>
+
+    <!-- 読み込み中 -->
     <div id="loading-overlay" role="status" aria-live="polite">
         <div class="spinner" aria-hidden="true"></div>
         <span>ニュースを読み込み中...</span>
     </div>
-
-    <!-- サンプル表示中/更新停滞などの通知 -->
-    <div id="status-banner" role="status"></div>
-
-    <!-- 最終更新時刻の表示 -->
-    <div id="last-updated"></div>
-
-    <!-- 利用規約・広告についての足元リンク -->
-    <div id="footer-links">
-        <a href="info.html#terms" target="_blank" rel="noopener noreferrer">利用規約・プライバシー</a>
-        <span class="ai-disclaimer-note" title="見出しの和訳と要約は自動で作っています。誤訳や誤りを含む場合があります。大学生が個人で運営しています。">和訳・要約は自動作成 / 個人運営</span>
-    </div>
-
-    <!-- エリア内のニュースを見るボタン -->
-    <button id="area-news-btn" onclick="openAreaNewsList()" style="bottom: calc(2rem + env(safe-area-inset-bottom));" class="absolute left-1/2 transform -translate-x-1/2 z-[1000] bg-gray-900 text-white px-6 py-3 rounded-full shadow-xl font-bold flex items-center gap-2 hover:bg-gray-800 hover:scale-105 transition-all duration-200">
-        <i class="ph ph-list-bullets text-xl"></i>
-        <span id="area-news-count">このエリアのニュース (0件)</span>
-    </button>
-
-    <!-- サイドバーパネル -->
-    <div id="sidebar-panel" class="left-side" role="dialog" aria-modal="true" aria-label="ニュース詳細">
-        <div class="p-6 relative min-h-screen flex flex-col">
-            <div class="close-button" onclick="closeSidebar()" role="button" tabindex="0" aria-label="閉じる"
-                 onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();closeSidebar();}">
-                <i class="ph ph-x text-xl text-gray-600 dark:text-inherit" aria-hidden="true"></i>
-            </div>
-            <div id="sidebar-content" class="mt-8 space-y-6">
-                <!-- ここにJSで動的にコンテンツが生成されます -->
-            </div>
-        </div>
-    </div>
+    <div id="safe-probe" aria-hidden="true" style="position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom, 0px);visibility:hidden;pointer-events:none"></div>
 
     <!-- Leaflet JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
@@ -724,19 +490,28 @@
         // サイト全体の簡易設定
         // ------------------------------------------------------------------
         // 投げ銭・応援リンク。使う場合は自分のKo-fi/note等のURLに書き換えると
-        // ヘッダーに「応援する」リンクが自動で表示される(空文字なら非表示のまま)。
+        // メニューに「応援する」リンクが自動で表示される(空文字なら非表示のまま)。
         const SUPPORT_URL = '';
 
-        // 帯に出す大事件の最大件数(地図上の円は全件出す)
-        const EVENT_BANNER_MAX = 5;
+        // 帯に出す出来事の最大件数(地図上の円は全件出す)
+        const EVENT_STRIP_MAX = 6;
+        const LIST_PAGE = 40; // 一覧は40件ずつ(「もっと見る」で追加)
 
-        // ジャンルの並び順(凡例・総合画面のタブ)と絵文字。pipeline側の VALID_GENRES と同じ順。
+        // 出来事の段階: 特大(major) / 大事件(big) / 注目(notable)。pipeline側の events.tier_for と同じ
+        const TIER_INFO = {
+            major:   { label: '特大',   rank: 0, color: '#9f1239' },
+            big:     { label: '大事件', rank: 1, color: '#e11d48' },
+            notable: { label: '注目',   rank: 2, color: '#d97706' }
+        };
+
+        // ジャンルの並び順(絞り込み)と絵文字。pipeline側の VALID_GENRES と同じ順。
         const GENRE_ORDER = ['政治', '経済', '事件・事故', '災害・環境', 'テック・科学', 'スポーツ',
                              '文化・エンタメ', '暮らし', 'ほっこり', '動物', '珍ニュース'];
         const MOOD_EMOJI = {
             '政治': '🏛️', '経済': '💹', '事件・事故': '🚨', '災害・環境': '🌪️', 'テック・科学': '🔬',
             'スポーツ': '⚽', '文化・エンタメ': '🎭', '暮らし': '🏠', 'ほっこり': '🥰', '動物': '🐾', '珍ニュース': '🤪'
         };
+        const REGION_ORDER = ['日本', '東アジア', '東南アジア', '南アジア', '中東', 'アフリカ北部', 'アフリカ南部・東部', '西欧', '東欧・ロシア', '北米', '中南米', 'オセアニア'];
 
         // ------------------------------------------------------------------
         // フォールバック用サンプルデータ
@@ -822,7 +597,7 @@
         ];
 
         let newsData = [];
-        let eventsData = []; // 大事件(news_data.jsonのevents)
+        let eventsData = []; // 出来事(news_data.jsonのevents)。段階→急上昇→国数の順に並べてある
 
         // --- セキュリティ用ヘルパー ---
         function escapeHtml(str) {
@@ -840,16 +615,6 @@
         }
 
         // --- 日時表示ヘルパー ---
-        const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'];
-
-        function formatTodayDate() {
-            const now = new Date();
-            const hh = String(now.getHours()).padStart(2, '0');
-            const mm = String(now.getMinutes()).padStart(2, '0');
-            const ss = String(now.getSeconds()).padStart(2, '0');
-            return `今日: ${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日(${WEEKDAY_JA[now.getDay()]}) ${hh}:${mm}:${ss}`;
-        }
-
         function formatRelativeTime(iso) {
             if (!iso) return null;
             const d = new Date(iso);
@@ -863,14 +628,18 @@
             return `${diffDay}日前`;
         }
 
+        function byId(id) { return document.getElementById(id); }
+        function isDesktop() {
+            try { return !!(window.matchMedia && window.matchMedia('(min-width: 900px)').matches); } catch (e) { return false; }
+        }
+
         // --- ダークモード ---
         function applyThemeIcon() {
             const isDark = document.documentElement.classList.contains('dark');
-            const cls = isDark ? 'ph ph-sun text-lg' : 'ph ph-moon text-lg';
             const icon = document.querySelector('#theme-toggle i');
-            if (icon) icon.className = cls;
-            const portalIcon = document.querySelector('#portal-theme-toggle i');
-            if (portalIcon) portalIcon.className = cls;
+            if (icon) icon.className = isDark ? 'ph ph-sun' : 'ph ph-moon';
+            const label = byId('theme-label');
+            if (label) label.textContent = isDark ? 'ライトモードにする' : 'ダークモードにする';
         }
         window.toggleTheme = function () {
             document.documentElement.classList.toggle('dark');
@@ -881,135 +650,212 @@
         };
         applyThemeIcon();
 
-        // --- ヘッダーの折りたたみ(スマホで地図が見づらくならないよう、上へ隠せる) ---
-        window.toggleHeader = function () {
-            const card = document.getElementById('header-card');
-            const btn = document.getElementById('header-toggle');
-            const collapsed = card.classList.toggle('collapsed');
-            btn.classList.toggle('collapsed', collapsed);
-            btn.querySelector('i').className = collapsed ? 'ph ph-caret-down text-sm' : 'ph ph-caret-up text-sm';
-            try { localStorage.setItem('sekanews_header_collapsed', collapsed ? '1' : '0'); } catch (e) { /* localStorage無効環境は無視 */ }
-        };
-        (function restoreHeaderState() {
-            try {
-                if (localStorage.getItem('sekanews_header_collapsed') === '1') {
-                    document.getElementById('header-card').classList.add('collapsed');
-                    const btn = document.getElementById('header-toggle');
-                    btn.classList.add('collapsed');
-                    btn.querySelector('i').className = 'ph ph-caret-down text-sm';
-                }
-            } catch (e) { /* localStorage無効環境は無視 */ }
-        })();
-
         // 応援リンクの表示切替
         (function setupSupportLink() {
-            const el = document.getElementById('support-link');
+            const el = byId('support-link');
             if (SUPPORT_URL && el) {
                 el.href = SUPPORT_URL;
-                el.classList.remove('hidden');
-                el.classList.add('flex');
+                el.style.display = 'flex';
             }
         })();
 
         // 地図の初期化(データ取得前に先に表示できる)
         // preferCanvas: ピンを1個ずつDOM要素にせず、1枚のcanvasに描く(千件超でも軽い)
-        const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([20.0, 60.0], 3);
-        L.control.zoom({ position: 'bottomright' }).addTo(map);
+        const map = L.map('map', { zoomControl: false, preferCanvas: true, worldCopyJump: false }).setView([25.0, 30.0], 2);
+        L.control.zoom({ position: 'bottomright', zoomInTitle: '拡大', zoomOutTitle: '縮小' }).addTo(map);
 
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-            
             maxZoom: 19
         }).addTo(map);
 
-        // 大事件の円は、ピン(markerPane=600)とそのクラスタより手前、ツールチップ(650)より奥に描く
+        // 出来事の円は、ピン(markerPane=600)とそのクラスタより手前、ツールチップ(650)より奥に描く
         map.createPane('eventPane');
         map.getPane('eventPane').style.zIndex = 640;
 
-        const sidebarPanel = document.getElementById('sidebar-panel');
-        const sidebarContent = document.getElementById('sidebar-content');
-        const areaNewsBtn = document.getElementById('area-news-btn');
-        const areaNewsCount = document.getElementById('area-news-count');
-        const legendContainer = document.getElementById('legend-container');
-        const statusBanner = document.getElementById('status-banner');
-        const lastUpdatedEl = document.getElementById('last-updated');
-        const todayDateEl = document.getElementById('today-date');
-        const loadingOverlay = document.getElementById('loading-overlay');
-        const searchInput = document.getElementById('search-input');
+        const detailPanel = byId('detail');
+        const detailContent = byId('detail-content');
+        const statusNoteEl = byId('list-note');
+        const lastUpdatedEl = byId('last-updated');
+        const loadingOverlay = byId('loading-overlay');
+        const searchInput = byId('search-input');
 
         let clusterGroup = null;
         let lastFocusedElement = null;
 
-        // --- ジャンルフィルタ・キーワード検索 ---
-        let activeCategories = null; // null = 初回未初期化(buildLegendで全ジャンルONにする)
-        let allCategoriesSet = new Set(); // データ中に実際に存在する全ジャンル(ソロ解除時に使う)
+        // ------------------------------------------------------------------
+        // 絞り込み(ジャンル・地域・国・キーワード)。地図の円・ピン・一覧のすべてに同じ条件がかかる
+        // ------------------------------------------------------------------
+        let activeCategories = new Set(); // 空 = すべてのジャンル。1つ以上あれば、そのジャンルだけ
+        let activeRegion = null;
+        let activeCountry = null;
         let searchQuery = '';
 
-        function matchesFilter(news) {
-            if (activeCategories && !activeCategories.has(news.category)) return false;
+        function matchesFilter(news, skip) {
+            skip = skip || {};
+            if (!news.location) return false;
+            if (!skip.category && activeCategories.size && !activeCategories.has(news.category)) return false;
+            if (!skip.region && activeRegion && news.region !== activeRegion) return false;
+            if (!skip.country && activeCountry && news.country !== activeCountry) return false;
             if (searchQuery) {
                 const q = searchQuery.toLowerCase();
-                const haystack = `${news.title || ''} ${news.originalTitle || ''} ${news.aiSummary || ''} ${news.location.name || ''}`.toLowerCase();
+                const haystack = `${news.title || ''} ${news.originalTitle || ''} ${news.aiSummary || ''} ${news.location.name || ''} ${news.country || ''}`.toLowerCase();
                 if (!haystack.includes(q)) return false;
             }
             return true;
         }
-
-        const portalSearchInput = document.getElementById('portal-search-input');
-        function handleSearchInput(value) {
-            searchQuery = value.trim();
-            portalListLimit = 60;
-            if (searchInput && searchInput.value !== value) searchInput.value = value;
-            if (portalSearchInput && portalSearchInput.value !== value) portalSearchInput.value = value;
-            renderMap();
-            renderPortal();
+        function filterCount() {
+            return activeCategories.size + (activeRegion ? 1 : 0) + (activeCountry ? 1 : 0);
         }
-        searchInput.addEventListener('input', () => handleSearchInput(searchInput.value));
-        if (portalSearchInput) portalSearchInput.addEventListener('input', () => handleSearchInput(portalSearchInput.value));
+        function genreRank(category) {
+            const i = GENRE_ORDER.indexOf(category);
+            return i === -1 ? GENRE_ORDER.length : i;
+        }
 
-        // ジャンルクリック = そのジャンルだけを表示(ソロ表示)。
-        // 既にそのジャンル1つだけがソロ表示中の状態でもう一度押すと、全ジャンル表示に戻す。
-        window.toggleCategory = function (category) {
-            const isSoloingThis = activeCategories.size === 1 && activeCategories.has(category);
-            if (isSoloingThis) {
-                activeCategories = new Set(allCategoriesSet);
-            } else {
-                activeCategories = new Set([category]);
-            }
-            buildLegend();
-            renderMap();
+        // --- 検索(スマホは虫眼鏡で上のバー全体が入力欄に変わる。PCは常に表示) ---
+        window.openSearch = function () {
+            byId('topbar').classList.add('searching');
+            searchInput.focus();
         };
+        window.closeSearch = function () {
+            byId('topbar').classList.remove('searching');
+            if (searchQuery) { searchInput.value = ''; applySearch(''); }
+        };
+        function applySearch(value) {
+            searchQuery = String(value || '').trim();
+            listLimit = LIST_PAGE;
+            if (searchQuery) {
+                activeTab = 'all'; // 検索中は「この範囲」でなく、全体から探す
+                if (!isDesktop() && sheetState === 'peek') setSheetState('half');
+            }
+            refreshAll();
+        }
+        searchInput.addEventListener('input', () => applySearch(searchInput.value));
 
-        function showStatus(message, isStale) {
-            statusBanner.textContent = message;
-            statusBanner.style.display = 'block';
-            statusBanner.classList.toggle('stale', !!isStale);
+        // --- 絞り込みシートの中身 ---
+        function chipHtml(handler, value, label, count, pressed, color) {
+            const sw = color ? `<span class="sw" style="background-color:${escapeHtml(color)}"></span>` : '';
+            return `<button type="button" class="fchip" data-v="${escapeHtml(value)}" aria-pressed="${pressed}" onclick="${handler}(this.dataset.v)">${sw}<span>${escapeHtml(label)}</span>${count == null ? '' : `<small>${Number(count)}</small>`}</button>`;
+        }
+        function buildFilterSheet() {
+            // ジャンル: 他の条件(地域・国・検索)をかけたときの件数
+            const genreCounts = new Map();
+            const colors = new Map();
+            newsData.forEach(n => {
+                if (!n.location) return;
+                if (n.color && !colors.has(n.category)) colors.set(n.category, n.color);
+                if (matchesFilter(n, { category: true })) genreCounts.set(n.category, (genreCounts.get(n.category) || 0) + 1);
+            });
+            const genres = Array.from(colors.keys()).sort((a, b) => genreRank(a) - genreRank(b));
+            byId('legend-container').innerHTML = genres.map(g =>
+                chipHtml('toggleCategory', g, g, genreCounts.get(g) || 0, activeCategories.has(g), colors.get(g))
+            ).join('');
+
+            const regionCounts = new Map();
+            const countryCounts = new Map();
+            newsData.forEach(n => {
+                if (!n.location) return;
+                if (matchesFilter(n, { region: true, country: true }) && n.region) regionCounts.set(n.region, (regionCounts.get(n.region) || 0) + 1);
+                if (activeRegion && n.region === activeRegion && n.country && matchesFilter(n, { country: true })) {
+                    countryCounts.set(n.country, (countryCounts.get(n.country) || 0) + 1);
+                }
+            });
+            const regions = REGION_ORDER.filter(r => regionCounts.has(r)).concat(Array.from(regionCounts.keys()).filter(r => !REGION_ORDER.includes(r)));
+            byId('region-container').innerHTML = regions.map(r => chipHtml('setRegion', r, r, regionCounts.get(r), activeRegion === r)).join('');
+            const countries = Array.from(countryCounts.entries()).sort((a, b) => b[1] - a[1]);
+            byId('country-container').innerHTML = countries.map(([c, k]) => chipHtml('setCountry', c, c, k, activeCountry === c)).join('');
+            byId('country-sec').style.display = activeRegion ? 'block' : 'none';
+
+            const n = filterCount();
+            const badge = byId('filter-badge');
+            badge.textContent = n ? String(n) : '';
+            badge.classList.toggle('on', n > 0);
+            byId('filter-btn').setAttribute('aria-label', n ? `絞り込み(${n}件の条件)` : '絞り込み');
+            byId('filter-apply').textContent = `${filteredNews().length}件を見る`;
+        }
+        window.toggleCategory = function (category) {
+            if (activeCategories.has(category)) activeCategories.delete(category); else activeCategories.add(category);
+            listLimit = LIST_PAGE;
+            refreshAll();
+        };
+        window.setRegion = function (region) {
+            activeRegion = (activeRegion === region) ? null : region;
+            activeCountry = null;
+            listLimit = LIST_PAGE;
+            refreshAll();
+            fitToFiltered();
+        };
+        window.setCountry = function (country) {
+            activeCountry = (activeCountry === country) ? null : country;
+            listLimit = LIST_PAGE;
+            refreshAll();
+            fitToFiltered();
+        };
+        window.resetFilters = function () {
+            activeCategories = new Set(); activeRegion = null; activeCountry = null;
+            listLimit = LIST_PAGE;
+            refreshAll();
+        };
+        // 地域・国をえらんだら、その範囲が地図に収まるように動かす
+        function fitToFiltered() {
+            if (!activeRegion && !activeCountry) return;
+            const pts = filteredNews().map(n => [n.location.lat, n.location.lng]);
+            if (!pts.length) return;
+            try { map.fitBounds(pts, { padding: [40, 40], maxZoom: 7 }); } catch (e) { /* 何もしない */ }
+        }
+        window.openFilter = function () {
+            closeMenu();
+            lastFocusedElement = document.activeElement;
+            buildFilterSheet();
+            byId('overlay').classList.add('on');
+            const fs = byId('filter-sheet');
+            fs.classList.add('open'); fs.setAttribute('aria-hidden', 'false');
+        };
+        window.closeFilter = function () {
+            const fs = byId('filter-sheet');
+            fs.classList.remove('open'); fs.setAttribute('aria-hidden', 'true');
+            byId('overlay').classList.remove('on');
+            if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') lastFocusedElement.focus();
+        };
+        window.closeOverlays = function () { closeFilter(); closeMenu(); };
+
+        // --- メニュー ---
+        window.toggleMenu = function () {
+            const m = byId('menu');
+            const open = !m.classList.contains('open');
+            m.classList.toggle('open', open);
+            byId('menu-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+            byId('overlay').classList.toggle('on', open);
+        };
+        function closeMenu() {
+            byId('menu').classList.remove('open');
+            byId('menu-btn').setAttribute('aria-expanded', 'false');
+            if (!byId('filter-sheet').classList.contains('open')) byId('overlay').classList.remove('on');
         }
 
-        function showLastUpdated(generatedAtIso, nextUpdateAtIso) {
+        // --- お知らせ(サンプル表示中・更新停滞)は一覧の先頭に出す ---
+        let statusMessage = '';
+        let statusStale = false;
+        function showStatus(message, isStale) {
+            statusMessage = message; statusStale = !!isStale;
+            renderNote();
+        }
+        function renderNote() {
+            statusNoteEl.innerHTML = statusMessage
+                ? `<p class="list-note ${statusStale ? 'stale' : ''}" role="status">${escapeHtml(statusMessage)}</p>` : '';
+        }
+
+        function showLastUpdated(generatedAtIso) {
             if (!generatedAtIso) return;
             const generatedAt = new Date(generatedAtIso);
             if (isNaN(generatedAt.getTime())) return;
-
-            const diffMinutes = Math.round((Date.now() - generatedAt.getTime()) / 60000);
-            let label;
-            if (diffMinutes < 60) {
-                label = `最終更新: ${diffMinutes}分前`;
-            } else {
-                label = `最終更新: ${Math.round(diffMinutes / 60)}時間前`;
-            }
-
-
-            lastUpdatedEl.innerHTML = `<div>${escapeHtml(label)}</div>`;
-            lastUpdatedEl.style.display = 'block';
-
-            // 12時間以上更新が無ければ、パイプラインが止まっている可能性を警告する
-            // (GitHub Actionsの定期実行は混雑で実際には約6時間おきになることが多く、
-            //  3時間だと常時警告が出てしまうため緩めている)
-            const STALE_THRESHOLD_MINUTES = 720;
-            if (diffMinutes > STALE_THRESHOLD_MINUTES) {
-                showStatus('⚠ 更新が長時間止まっている可能性があります(自動更新パイプラインを確認してください)', true);
-            }
+            const diffMinutes = Math.max(0, Math.round((Date.now() - generatedAt.getTime()) / 60000));
+            const label = diffMinutes < 60 ? `最終更新: ${diffMinutes}分前` : `最終更新: ${Math.round(diffMinutes / 60)}時間前`;
+            lastUpdatedEl.textContent = label;
+            const mu = byId('menu-updated');
+            if (mu) mu.textContent = label;
+            // 12時間以上更新が無ければ、止まっている可能性を知らせる
+            if (diffMinutes > 720) showStatus('更新が長時間止まっている可能性があります。表示中の内容は古いかもしれません。', true);
         }
 
         // 新しいピンが増えていたら軽いトースト演出を出す
@@ -1026,35 +872,7 @@
             }, 3500);
         }
 
-        // 凡例をデータ中の実際のジャンルから動的に生成。クリックで表示/非表示を切替。
-        function genreRank(category) {
-            const i = GENRE_ORDER.indexOf(category);
-            return i === -1 ? GENRE_ORDER.length : i;
-        }
-        function buildLegend() {
-            const found = new Map();
-            newsData.forEach(n => {
-                if (!found.has(n.category)) found.set(n.category, n.color);
-            });
-            // 決まった並び順(GENRE_ORDER)で。未知のジャンルは最後に
-            const seen = new Map(Array.from(found.entries()).sort((x, y) => genreRank(x[0]) - genreRank(y[0])));
-            allCategoriesSet = new Set(seen.keys());
-            if (!activeCategories) {
-                activeCategories = new Set(allCategoriesSet);
-            }
-            legendContainer.innerHTML = Array.from(seen.entries()).map(([category, color]) => {
-                const isActive = activeCategories.has(category);
-                const catAttr = escapeHtml(category).replace(/"/g, '&quot;');
-                return `
-                    <button type="button" onclick="toggleCategory(&quot;${catAttr}&quot;)" aria-pressed="${isActive}"
-                            class="flex items-center gap-1.5 px-1.5 py-0.5 rounded-md transition-opacity text-gray-700 dark:text-gray-200 ${isActive ? '' : 'opacity-30 grayscale'}">
-                        <span class="w-3 h-3 rounded-full" style="background-color:${escapeHtml(color)}"></span>${escapeHtml(category)}
-                    </button>
-                `;
-            }).join('');
-        }
-
-        // --- 「後で読む」ブックマーク(localStorageに保存。実際に機能するようにした) ---
+        // --- 「後で読む」ブックマーク(localStorageに保存) ---
         function getBookmarks() {
             try { return new Set(JSON.parse(localStorage.getItem('sekanews_bookmarks') || '[]')); }
             catch (e) { return new Set(); }
@@ -1071,144 +889,354 @@
             saveBookmarks(bookmarks);
             if (btnEl) {
                 btnEl.innerHTML = nowSaved
-                    ? '<i class="ph-fill ph-bookmark-simple text-lg" aria-hidden="true"></i> 保存済み'
+                    ? '<i class="ph-fill ph-bookmark-simple text-lg" aria-hidden="true"></i> 保存済み(もう一度押すと解除)'
                     : '<i class="ph ph-bookmark-simple text-lg" aria-hidden="true"></i> 後で読む';
-                btnEl.classList.toggle('bg-amber-100', nowSaved);
-                btnEl.classList.toggle('dark:bg-amber-900/40', nowSaved);
-                btnEl.classList.toggle('text-amber-700', nowSaved);
-                btnEl.classList.toggle('dark:text-amber-300', nowSaved);
-                btnEl.classList.toggle('bg-gray-100', !nowSaved);
-                btnEl.classList.toggle('dark:bg-gray-800', !nowSaved);
-                btnEl.classList.toggle('text-gray-700', !nowSaved);
-                btnEl.classList.toggle('dark:text-gray-200', !nowSaved);
+                btnEl.classList.toggle('saved', nowSaved);
             }
+            renderTabs();
+            if (activeTab === 'saved') renderList();
         };
 
-        function openSidebar(news, side = 'left', fromList = false) {
+        // ------------------------------------------------------------------
+        // 下のシート(スマホ)/左のパネル(PC)
+        // 状態: peek(閉じた・一覧の件数だけ) / half(半分) / full(ほぼ全部)
+        // ------------------------------------------------------------------
+        let sheetState = 'peek';
+        let activeTab = 'range';      // range=この範囲 / all=すべて / events=大事件 / saved=保存
+        let listLimit = LIST_PAGE;
+        const sheetEl = byId('sheet');
+
+        function safeBottomPx() {
+            const p = byId('safe-probe');
+            return (p && p.offsetHeight) || 0;
+        }
+        function sheetHeights() {
+            const vh = window.innerHeight || 800;
+            const tb = byId('topbar');
+            const top = (tb && tb.getBoundingClientRect && tb.getBoundingClientRect().bottom) || 60;
+            return { peek: 68 + safeBottomPx(), half: Math.round(vh * 0.52), full: Math.max(200, Math.round(vh - top - 6)) };
+        }
+        function setSheetState(state, noAnim) {
+            sheetState = state;
+            if (isDesktop()) { sheetEl.style.height = ''; } else {
+                sheetEl.style.height = sheetHeights()[state] + 'px';
+            }
+            sheetEl.classList.toggle('sheet-peek', state === 'peek');
+            const expanded = state !== 'peek' || isDesktop();
+            byId('sheet-head').setAttribute('aria-expanded', expanded ? 'true' : 'false');
+            byId('sheet-toggle-text').textContent = state === 'peek' ? '一覧をひらく' : 'とじる';
+            const caret = byId('sheet-toggle').querySelector('i');
+            if (caret) caret.className = state === 'peek' ? 'ph ph-caret-up' : 'ph ph-caret-down';
+            if (expanded) renderList();
+        }
+        window.sheetHeadTap = function () {
+            if (isDesktop()) return;
+            setSheetState(sheetState === 'peek' ? 'half' : 'peek');
+        };
+        // ドラッグで高さを変える(つまみ・見出し部分を指で動かす)
+        (function setupSheetDrag() {
+            const grab = byId('sheet-grab');
+            let startY = 0, startH = 0, dragging = false, moved = false, lastY = 0, lastT = 0, vel = 0;
+            grab.addEventListener('pointerdown', (e) => {
+                if (isDesktop()) return;
+                dragging = true; moved = false;
+                startY = lastY = e.clientY; lastT = Date.now(); vel = 0;
+                startH = sheetEl.getBoundingClientRect().height;
+            });
+            grab.addEventListener('pointermove', (e) => {
+                if (!dragging) return;
+                const dy = e.clientY - startY;
+                if (!moved && Math.abs(dy) > 6) {
+                    moved = true;
+                    try { grab.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }  // 動かし始めてから捕まえる(タップはふつうのクリックのまま)
+                }
+                if (!moved) return;
+                const now = Date.now();
+                if (now > lastT) vel = (e.clientY - lastY) / (now - lastT);
+                lastY = e.clientY; lastT = now;
+                const h = sheetHeights();
+                sheetEl.classList.add('dragging');
+                sheetEl.style.height = Math.min(h.full, Math.max(h.peek, startH - dy)) + 'px';
+            });
+            const end = (e) => {
+                if (!dragging) return;
+                dragging = false;
+                sheetEl.classList.remove('dragging');
+                if (!moved) return; // タップはsheetHeadTapが処理する
+                grab.dataset.justDragged = '1';
+                setTimeout(() => { delete grab.dataset.justDragged; }, 50);
+                const h = sheetHeights();
+                const cur = sheetEl.getBoundingClientRect().height + (-vel * 120); // 勢いを少し加味
+                const order = ['peek', 'half', 'full'];
+                let best = 'peek', bd = Infinity;
+                order.forEach(s => { const d = Math.abs(h[s] - cur); if (d < bd) { bd = d; best = s; } });
+                setSheetState(best);
+            };
+            grab.addEventListener('pointerup', end);
+            grab.addEventListener('pointercancel', end);
+            // ドラッグ直後に誤ってタップ扱いになるのを防ぐ
+            byId('sheet-head').addEventListener('click', (e) => {
+                if (grab.dataset && grab.dataset.justDragged) { e.stopImmediatePropagation(); e.preventDefault(); }
+            }, true);
+        })();
+
+        // --- 一覧のデータ ---
+        function filteredNews() { return newsData.filter(n => matchesFilter(n)); }
+        function viewNews() {
+            const b = map.getBounds();
+            return filteredNews().filter(n => b.contains([n.location.lat, n.location.lng]));
+        }
+        function portalNewsScore(news) {
+            const iso = news.firstSeenAt || news.publishedAt;
+            const d = iso ? new Date(iso).getTime() : NaN;
+            return isNaN(d) ? -Infinity : d;
+        }
+        // おすすめ度(score)の高い順 → 新しい順
+        function newsRank(a, b) {
+            return ((b.score || 3) - (a.score || 3)) || (portalNewsScore(b) - portalNewsScore(a));
+        }
+        function newsRecent(a, b) { return portalNewsScore(b) - portalNewsScore(a); }
+
+        function tabItems(tab) {
+            if (tab === 'all') return filteredNews().sort(newsRecent);
+            if (tab === 'saved') { const bm = getBookmarks(); return newsData.filter(n => n.location && bm.has(n.id)).sort(newsRecent); }
+            if (tab === 'events') return eventsData.slice();
+            return viewNews().sort(newsRank);
+        }
+        function renderTabs() {
+            const bm = getBookmarks();
+            const tabs = [
+                ['range', 'この範囲', viewNews().length],
+                ['all', 'すべて', filteredNews().length],
+                ['events', '出来事', eventsData.length],
+                ['saved', '保存', newsData.filter(n => bm.has(n.id)).length]
+            ];
+            byId('sheet-tabs').innerHTML = tabs.map(([k, label, n]) =>
+                `<button type="button" role="tab" class="seg" aria-selected="${activeTab === k}" onclick="setTab('${k}')">${label}<small>${n}</small></button>`
+            ).join('');
+        }
+        window.setTab = function (tab) {
+            activeTab = tab; listLimit = LIST_PAGE;
+            renderTabs(); renderList();
+            const sc = byId('sheet-scroll'); if (sc) sc.scrollTop = 0;
+        };
+        window.showMoreList = function () { listLimit += LIST_PAGE; renderList(); };
+
+        // 「ウクライナ・Lviv」のように、国名+地名。地名が「Paris, France」の形なら都市名だけ、
+        // 国名の英語表記(Germanyなど)だけなら地名は省く(日本語の国名とかぶるため)
+        function placeLabel(news) {
+            let place = String((news.location && news.location.name) || '').trim();
+            if (place.includes(',')) place = place.split(',')[0].trim();
+            else if (news.country && /^[\x00-\x7F]+$/.test(place)) place = '';
+            return [news.country, place].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('・');
+        }
+        function newsRowHtml(news) {
+            const relTime = formatRelativeTime(news.publishedAt || news.firstSeenAt);
+            const safeImg = news.imageUrl ? safeHttpUrl(news.imageUrl, '') : '';
+            const thumb = safeImg
+                ? `<img class="news-row-thumb" src="${escapeHtml(safeImg)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '';
+            return `<button type="button" class="news-row" style="--genre:${escapeHtml(news.color || '#9ca3af')}" onclick="goToNews(${Number(news.id)})">
+                <span class="news-row-main">
+                    <span class="news-row-meta"><span class="genre">${moodEmoji(news.category)}${escapeHtml(news.category)}</span><span>${escapeHtml(placeLabel(news))}</span>${relTime ? `<span>${escapeHtml(relTime)}</span>` : ''}${news.isSponsored ? '<span class="pr-tag">PR</span>' : ''}</span>
+                    <span class="news-row-title">${escapeHtml(news.title)}</span>
+                </span>${thumb}</button>`;
+        }
+        function eventRowHtml(ev, i) {
+            const t = TIER_INFO[ev.tier] || TIER_INFO.big;
+            return `<button type="button" class="news-row event-row tier-${escapeHtml(ev.tier)}" onclick="goToEvent(${i})">
+                <span class="news-row-main">
+                    <span class="news-row-meta"><span class="tier-badge">${t.label}</span><span class="genre">${Number(ev.countriesCount)}カ国・${Number(ev.sourcesCount)}媒体が報道</span>${ev.rising ? '<span style="color:#b45309;font-weight:800">▲急上昇</span>' : ''}</span>
+                    <span class="news-row-title">${escapeHtml(ev.title)}</span>
+                    <span class="news-row-meta" style="margin:4px 0 0">${escapeHtml(ev.location.name)}</span>
+                </span></button>`;
+        }
+
+        function renderList() {
+            const listEl = byId('sheet-list');
+            renderNote();
+            const items = tabItems(activeTab);
+            if (items.length === 0) {
+                const msgs = {
+                    range: 'この範囲にはニュースがありません。地図を動かすか、拡大・縮小してみてください。',
+                    all: 'ニュースが見つかりませんでした。',
+                    events: 'いま、複数の国で同時に報じられている出来事はありません。',
+                    saved: '保存したニュースはまだありません。記事の詳細にある「後で読む」から保存できます。'
+                };
+                const reset = (filterCount() || searchQuery) && activeTab !== 'events'
+                    ? '<br><button type="button" onclick="clearAllConditions()">絞り込みをリセット</button>' : '';
+                listEl.innerHTML = `<div class="empty-state">${msgs[activeTab]}${reset}</div>`;
+                return;
+            }
+            const shown = items.slice(0, listLimit);
+            let html = '';
+            if (activeTab === 'events') html = shown.map((ev, i) => eventRowHtml(ev, eventsData.indexOf(ev))).join('');
+            else html = shown.map(newsRowHtml).join('');
+            if (items.length > shown.length) html += `<button type="button" class="more-btn" onclick="showMoreList()">もっと見る(残り${items.length - shown.length}件)</button>`;
+            listEl.innerHTML = html;
+        }
+        window.clearAllConditions = function () {
+            activeCategories = new Set(); activeRegion = null; activeCountry = null;
+            searchQuery = ''; searchInput.value = '';
+            refreshAll();
+        };
+
+        // 上のバーの「絞り込み」バッジ・地図・一覧・件数をまとめて更新
+        function refreshAll() {
+            renderMap();
+            updateSheet();
+            buildFilterSheet();
+        }
+        function updateSheet() {
+            const n = viewNews().length;
+            byId('peek-label').innerHTML = `この範囲のニュース <b>${n}件</b>`;
+            renderTabs();
+            if (sheetState !== 'peek' || isDesktop()) renderList();
+        }
+        let sheetTimer = null;
+        function scheduleSheetUpdate() {
+            clearTimeout(sheetTimer);
+            sheetTimer = setTimeout(updateSheet, 120);
+        }
+        map.on('moveend', scheduleSheetUpdate);
+        map.on('click', () => { if (!isDesktop() && sheetState !== 'peek') setSheetState('peek'); closeMenu(); });
+
+        // ジャンルごとの絵文字
+        function moodEmoji(category) {
+            return MOOD_EMOJI[category] ? MOOD_EMOJI[category] + ' ' : '';
+        }
+
+        // ------------------------------------------------------------------
+        // 要約欄の種類。本文を読んで書いた要約(aiSummaryIsHeadlineOnly=false)は「要約」、
+        // 本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する。
+        // ------------------------------------------------------------------
+        // タイトルが日本語(かな・漢字を含む)か。原題のまま公開された記事で「和訳」と表示しないために使う。
+        function isJapaneseText(text) {
+            return /[぀-ヿ㐀-䶿一-鿿ｦ-ﾟ]/.test(String(text || ''));
+        }
+
+        function summaryKindOf(summary, headlineOnly, title) {
+            if (!summary) {
+                if (!isJapaneseText(title)) {
+                    return { label: '原文の見出し', note: 'タイトルはまだ日本語になっていません。詳細は元記事でご確認ください。' };
+                }
+                return { label: 'タイトルの和訳', note: 'タイトルは自動で和訳したものです。誤訳や誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
+            }
+            if (headlineOnly === false) {
+                return { label: '要約', note: '記事の本文をもとに書いた要約です。誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
+            }
+            return { label: '見出しからの推測', note: '本文を読めなかったため、見出しから推測した説明です(一般的な背景の補足を含む場合があります)。詳細は元記事でご確認ください。' };
+        }
+
+        // ------------------------------------------------------------------
+        // 詳細(ニュース1件)。スマホは画面いっぱいのシート、PCは左のパネル
+        // ------------------------------------------------------------------
+        function showDetail(html) {
             lastFocusedElement = document.activeElement;
-            // 一覧から開いたときだけ「一覧にもどる」を出す(一覧→記事→一覧、と行き来できる)
-            const backBtnHtml = (fromList && lastListState)
-                ? `<button type="button" onclick="reopenLastList()" class="mb-4 inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 dark:text-gray-300 hover:underline"><i class="ph ph-arrow-left" aria-hidden="true"></i> 一覧にもどる</button>`
-                : '';
+            detailContent.innerHTML = html;
+            detailContent.scrollTop = 0;
+            closeMenu();
+            setTimeout(() => {
+                detailPanel.classList.add('open');
+                detailPanel.setAttribute('aria-hidden', 'false');
+                const b = detailPanel.querySelector('.back-btn');
+                if (b) b.focus();
+            }, 10);
+        }
+        window.closeDetail = function () {
+            detailPanel.classList.remove('open');
+            detailPanel.setAttribute('aria-hidden', 'true');
+            if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') lastFocusedElement.focus();
+        };
+        function closeSidebar() { closeDetail(); } // 旧名(互換)
 
-            sidebarPanel.classList.remove('left-side', 'right-side');
-            sidebarPanel.classList.add(`${side}-side`);
-
+        function openSidebar(news) {
             const safeImg = news.imageUrl ? safeHttpUrl(news.imageUrl, '') : '';
             const safeArticleUrl = safeHttpUrl(news.url, '#');
-            // 2026-07-09: AI自動生成である旨と誤り報告の導線を、以前は見出しのみ要約の
-            // 記事だけに限定して表示していたが、全記事に常時表示するよう変更した
-            // (透明性向上のため)。報告先はサイト専用の問い合わせアドレス。
             const reportMailto = `mailto:sekai.news.info@gmail.com` +
                 `?subject=${encodeURIComponent('せかにゅ 誤り報告: ' + (news.title || ''))}` +
                 `&body=${encodeURIComponent('記事ID: ' + news.id + '\n元記事URL: ' + (news.url || '') + '\n\n【誤りの内容】\n')}`;
             // 本文を読んで書いた要約は「要約」、本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する
             const summaryKind = summaryKindOf(news.aiSummary, news.aiSummaryIsHeadlineOnly, news.title);
-            const disclaimer = `<p class="text-[11px] text-purple-400 dark:text-purple-300/80 mt-2">※ ${escapeHtml(summaryKind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>`;
+            const disclaimer = `<p class="text-xs mt-3" style="color:var(--ink-faint)">※ ${escapeHtml(summaryKind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>`;
 
             const relTime = formatRelativeTime(news.publishedAt);
             const timeHtml = relTime
-                ? `<span class="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1"><i class="ph ph-clock" aria-hidden="true"></i> ${escapeHtml(relTime)}</span>`
-                : '';
-
+                ? `<span class="text-sm flex items-center gap-1" style="color:var(--ink-faint)"><i class="ph ph-clock" aria-hidden="true"></i> ${escapeHtml(relTime)}</span>` : '';
             const showOriginal = news.originalTitle && news.originalTitle !== news.title;
             const originalHtml = showOriginal
-                ? `<p class="text-xs text-gray-400 dark:text-gray-500 mt-1.5">原文タイトル: ${escapeHtml(news.originalTitle)}</p>`
-                : '';
-
+                ? `<p class="text-xs mt-2" style="color:var(--ink-faint)">原文タイトル: ${escapeHtml(news.originalTitle)}</p>` : '';
             const sourceHtml = news.sourceName
-                ? `<p class="text-xs text-gray-400 dark:text-gray-500 mt-1">情報源: ${escapeHtml(news.sourceName)}</p>`
-                : '';
-
-            const isSponsored = !!news.isSponsored;
-            const badgesHtml = `
-                ${isSponsored ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">PR</span>` : ''}
-            `;
+                ? `<p class="text-xs mt-1" style="color:var(--ink-faint)">情報源: ${escapeHtml(news.sourceName)}</p>` : '';
+            const badgesHtml = news.isSponsored ? `<span class="pr-tag">PR</span>` : '';
 
             const shareText = encodeURIComponent(news.title || '');
             const shareUrlEnc = encodeURIComponent(safeArticleUrl);
             const xShareUrl = `https://twitter.com/intent/tweet?text=${shareText}&url=${shareUrlEnc}`;
             const lineShareUrl = `https://social-plugins.line.me/lineit/share?url=${shareUrlEnc}&text=${shareText}`;
             const copyArg = safeArticleUrl.replace(/'/g, "\\'");
-            // 2026-07-09: SNSでシェアしても元記事(他社サイト)に飛ぶだけでせかにゅ自体には
-            // 誰も戻ってこない問題があったため、せかにゅのこの記事に直接ジャンプできる
-            // 固有リンク(#news=id)を追加した。共有・SEO対策として、これは元記事とは別に
-            // 用意し、両方を選べるようにする。
+            // せかにゅのこの記事に直接ジャンプできる固有リンク(#news=id)。元記事とは別に用意し、両方を選べる
             const sekanewsShareUrl = `${location.origin}${location.pathname}#news=${encodeURIComponent(news.id)}`;
             const sekanewsCopyArg = sekanewsShareUrl.replace(/'/g, "\\'");
             const imageBlockHtml = safeImg
-                ? `<div class="rounded-xl overflow-hidden shadow-md h-48 bg-gray-200">
+                ? `<div class="rounded-xl overflow-hidden h-48 bg-gray-200 dark:bg-gray-700">
                     <img src="${escapeHtml(safeImg)}" alt="${escapeHtml(news.title)}" class="w-full h-full object-cover"
-                         onerror="this.closest('.rounded-xl').style.display='none';">
-                </div>`
-                : '';
+                         onerror="this.parentElement.style.display='none';">
+                </div>` : '';
+            const saved = isBookmarked(news.id);
 
-            sidebarContent.innerHTML = `
+            showDetail(`
                 <div>
-                    ${backBtnHtml}
                     <div class="flex items-center gap-2 mb-3 flex-wrap">
                         <span class="px-2.5 py-1 rounded-full text-xs font-bold text-white" style="background-color: ${escapeHtml(news.color)}">
                             ${moodEmoji(news.category)}${escapeHtml(news.category)}
                         </span>
-                        <span class="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1">
-                            <i class="ph-fill ph-map-pin" aria-hidden="true"></i> ${escapeHtml(news.location.name)}
+                        <span class="text-sm flex items-center gap-1" style="color:var(--ink-faint)">
+                            <i class="ph-fill ph-map-pin" aria-hidden="true"></i> ${escapeHtml(placeLabel(news))}
                         </span>
                         ${timeHtml}
                         ${badgesHtml}
                     </div>
-                    <h2 class="text-2xl font-extrabold text-gray-900 dark:text-gray-100 leading-tight">${escapeHtml(news.title)}</h2>
+                    <h2 class="text-2xl font-extrabold leading-tight break-words">${escapeHtml(news.title)}</h2>
                     ${originalHtml}
                     ${sourceHtml}
                 </div>
 
                 ${imageBlockHtml}
 
-                <div class="bg-purple-50 dark:bg-purple-950/40 p-4 rounded-xl border border-purple-100 dark:border-purple-900">
-                    <h3 class="text-sm font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1.5 mb-2">
+                <div class="p-4 rounded-xl border" style="background:var(--chip);border-color:var(--line)">
+                    <h3 class="text-sm font-bold flex items-center gap-1.5 mb-2" style="color:var(--ink-sub)">
                         <i class="ph-fill ph-text-align-left" aria-hidden="true"></i> ${escapeHtml(summaryKind.label)}
                     </h3>
-                    <p class="text-sm text-gray-700 dark:text-gray-200 leading-relaxed font-medium">
+                    <p class="leading-relaxed font-medium break-words" style="font-size:15px">
                         ${news.aiSummary ? escapeHtml(news.aiSummary) : '詳しい内容は下の「元記事を読む」から情報源のサイトでご確認ください。'}
                     </p>
                     ${disclaimer}
                 </div>
 
-                <div class="flex flex-col gap-3 pt-4 mt-auto">
-                    <a href="${escapeHtml(safeArticleUrl)}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-800 text-white font-bold py-3 px-4 rounded-xl transition-colors">
+                <div class="flex flex-col gap-3">
+                    <a href="${escapeHtml(safeArticleUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary">
                         <i class="ph ph-arrow-square-out text-lg" aria-hidden="true"></i> 元記事を読む
                     </a>
                     <div class="grid grid-cols-3 gap-2">
-                        <a href="${xShareUrl}" target="_blank" rel="noopener noreferrer" class="flex flex-col items-center justify-center gap-1 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-2 rounded-xl transition-colors text-[11px]">
-                            <i class="ph ph-x-logo text-base" aria-hidden="true"></i> X
-                        </a>
-                        <a href="${lineShareUrl}" target="_blank" rel="noopener noreferrer" class="flex flex-col items-center justify-center gap-1 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-2 rounded-xl transition-colors text-[11px]">
-                            <i class="ph ph-chat-circle-dots text-base" aria-hidden="true"></i> LINE
-                        </a>
-                        <button onclick="copyNewsLink('${copyArg}', this)" class="flex flex-col items-center justify-center gap-1 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-2 rounded-xl transition-colors text-[11px]">
-                            <i class="ph ph-link text-base" aria-hidden="true"></i> コピー
-                        </button>
+                        <a href="${xShareUrl}" target="_blank" rel="noopener noreferrer" class="btn-sub"><i class="ph ph-x-logo text-base" aria-hidden="true"></i> X</a>
+                        <a href="${lineShareUrl}" target="_blank" rel="noopener noreferrer" class="btn-sub"><i class="ph ph-chat-circle-dots text-base" aria-hidden="true"></i> LINE</a>
+                        <button type="button" onclick="copyNewsLink('${copyArg}', this)" class="btn-sub"><i class="ph ph-link text-base" aria-hidden="true"></i> コピー</button>
                     </div>
-                    <button onclick="toggleBookmark(${news.id}, this)" class="flex items-center justify-center gap-2 ${isBookmarked(news.id) ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300' : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200'} hover:opacity-90 font-bold py-2.5 px-4 rounded-xl transition-colors text-sm">
-                        <i class="ph${isBookmarked(news.id) ? '-fill' : ''} ph-bookmark-simple text-lg" aria-hidden="true"></i> ${isBookmarked(news.id) ? '保存済み' : '後で読む'}
+                    <button type="button" onclick="toggleBookmark(${Number(news.id)}, this)" class="btn-sub ${saved ? 'saved' : ''}">
+                        <i class="ph${saved ? '-fill' : ''} ph-bookmark-simple text-lg" aria-hidden="true"></i> ${saved ? '保存済み(もう一度押すと解除)' : '後で読む'}
                     </button>
-                    <button onclick="copyNewsLink('${sekanewsCopyArg}', this)" class="flex items-center justify-center gap-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-2.5 px-4 rounded-xl transition-colors text-sm">
+                    <button type="button" onclick="copyNewsLink('${sekanewsCopyArg}', this)" class="btn-sub">
                         <i class="ph ph-share-network text-lg" aria-hidden="true"></i> せかにゅでこの記事をシェア
                     </button>
                 </div>
-            `;
-
-            setTimeout(() => {
-                sidebarPanel.classList.add('sidebar-visible');
-                const closeBtn = sidebarPanel.querySelector('.close-button');
-                if (closeBtn) closeBtn.focus();
-            }, 10);
+            `);
         }
 
         window.copyNewsLink = function (url, btnEl) {
             const finish = (ok) => {
                 const original = btnEl.innerHTML;
                 btnEl.innerHTML = ok
-                    ? '<i class="ph ph-check text-base" aria-hidden="true"></i> コピー済'
+                    ? '<i class="ph ph-check text-base" aria-hidden="true"></i> コピーしました'
                     : '<i class="ph ph-x text-base" aria-hidden="true"></i> 失敗';
                 setTimeout(() => { btnEl.innerHTML = original; }, 1500);
             };
@@ -1219,149 +1247,25 @@
             }
         };
 
-        // ------------------------------------------------------------------
-        // ニュース一覧パネル(サイドバー)。「表示中エリア」ボタンと、地図上のクラスタ
-        // (丸い数字)のクリックの両方がここを使う。クラスタを押すと拡大せず、そこにある
-        // ニュースの一覧がすぐ開き、カードを押せば記事詳細へ進める(2クリックで読める)。
-        // ------------------------------------------------------------------
-        const LIST_PANEL_MAX_ITEMS = 80; // 一覧に出す最大件数(DOMを増やしすぎない)
-        let lastListState = null;        // 記事詳細から「一覧にもどる」ための記憶
-        let lastClusterBounds = null;    // 「この範囲を拡大」用
-
-        // おすすめ度(score)の高い順 → 新しい順
-        function newsRank(a, b) {
-            return ((b.score || 3) - (a.score || 3)) || (portalNewsScore(b) - portalNewsScore(a));
-        }
-
-        function openNewsListPanel(title, items, side, extraHtml) {
-            lastFocusedElement = document.activeElement;
-            lastListState = { title, items, side, extraHtml: extraHtml || '' };
-
-            sidebarPanel.classList.remove('left-side', 'right-side');
-            sidebarPanel.classList.add(`${side}-side`);
-
-            if (items.length === 0) {
-                sidebarContent.innerHTML = `<div class="text-center text-gray-500 dark:text-gray-400 mt-10">このエリアにはニュースがありません</div>`;
-            } else {
-                const sorted = items.slice().sort(newsRank);
-                const shown = sorted.slice(0, LIST_PANEL_MAX_ITEMS);
-                let listHtml = `<h2 class="text-xl font-extrabold mb-4 flex items-center gap-2 text-gray-900 dark:text-gray-100"><i class="ph ph-map-pin" aria-hidden="true"></i> ${escapeHtml(title)}(${items.length}件)</h2>${extraHtml || ''}`;
-                if (items.length > shown.length) {
-                    listHtml += `<p class="text-xs text-gray-500 dark:text-gray-400 mb-3">おすすめ順に${shown.length}件を表示しています。地図を拡大すると絞り込めます。</p>`;
-                }
-                listHtml += `<div class="space-y-4">`;
-                shown.forEach(news => {
-                    const relTime = formatRelativeTime(news.publishedAt);
-                    const timeBadge = relTime ? `<span class="text-[11px] text-gray-400 dark:text-gray-500">・${escapeHtml(relTime)}</span>` : '';
-                    const tag = news.isSponsored
-                        ? `<span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">PR</span>`
-                        : '';
-                    listHtml += `
-                        <div class="bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl p-4 shadow-sm hover:shadow-md cursor-pointer transition-shadow" role="button" tabindex="0"
-                             onclick="openSidebarFromList(${news.id})"
-                             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSidebarFromList(${news.id});}">
-                            <div class="flex items-center gap-2 mb-2">
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style="background-color: ${escapeHtml(news.color)}">${moodEmoji(news.category)}${escapeHtml(news.category)}</span>
-                                <span class="text-xs font-bold text-gray-500 dark:text-gray-400">${escapeHtml(news.location.name)}</span>
-                                ${timeBadge}
-                                ${tag}
-                            </div>
-                            <h3 class="font-bold text-sm leading-tight text-gray-900 dark:text-gray-100">${escapeHtml(news.title)}</h3>
-                        </div>
-                    `;
-                });
-                listHtml += `</div>`;
-                sidebarContent.innerHTML = listHtml;
-            }
-
-            setTimeout(() => sidebarPanel.classList.add('sidebar-visible'), 10);
-        }
-
-        function openAreaNewsList() {
-            const bounds = map.getBounds();
-            const visibleNews = newsData.filter(news => matchesFilter(news) && bounds.contains([news.location.lat, news.location.lng]));
-            openNewsListPanel('表示中エリアのニュース', visibleNews, 'right');
-        }
-
-        // 地図上のクラスタ(丸い数字)をクリックしたとき: そこに含まれるニュースの一覧を開く。
-        // クラスタが画面の左半分にあれば一覧は右側に出して、クラスタ自体は隠さない。
-        function openClusterList(cluster, latlng) {
-            const ids = new Set(cluster.getAllChildMarkers().map(m => m.options.newsId));
-            const items = newsData.filter(n => ids.has(n.id));
-            const point = map.latLngToContainerPoint(latlng);
-            const side = (point.x < window.innerWidth / 2) ? 'right' : 'left';
-            lastClusterBounds = cluster.getBounds();
-            const zoomBtn = `<button type="button" onclick="zoomToLastCluster()" class="mb-4 inline-flex items-center gap-1.5 text-xs font-bold bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full transition-colors"><i class="ph ph-magnifying-glass-plus" aria-hidden="true"></i> この範囲を拡大</button>`;
-            openNewsListPanel('このエリアのニュース', items, side, zoomBtn);
-        }
-
-        window.zoomToLastCluster = function () {
-            if (!lastClusterBounds) return;
-            closeSidebar();
-            map.fitBounds(lastClusterBounds.pad(0.2), { maxZoom: 12 });
-        };
-
-        // 一覧のカードから記事詳細へ(詳細には「一覧にもどる」ボタンが付く)
-        window.openSidebarFromList = function (id) {
-            const news = newsData.find(n => n.id === id);
-            if (news) openSidebar(news, lastListState ? lastListState.side : 'right', !!lastListState);
-        };
-
-        window.reopenLastList = function () {
-            if (!lastListState) return;
-            const s = lastListState;
-            openNewsListPanel(s.title, s.items, s.side, s.extraHtml);
-        };
-
-        // おすすめの帯や総合画面から: 記事の場所へ飛んで詳細を開く
+        // 一覧・総合から: 記事の場所へ飛んで詳細を開く
         window.goToNews = function (id) {
             const news = newsData.find(n => n.id === id);
             if (!news || !news.location) return;
-            closePortal();
-            lastListState = null;
-            map.flyTo([news.location.lat, news.location.lng], Math.max(map.getZoom(), 7), { duration: 0.8 });
-            openSidebar(news, 'right');
+            if (!isDesktop()) setSheetState('peek');
+            map.flyTo([news.location.lat, news.location.lng], Math.max(map.getZoom(), 6), { duration: 0.8 });
+            openSidebar(news);
         };
 
-        function closeSidebar() {
-            sidebarPanel.classList.remove('sidebar-visible');
-            if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
-                lastFocusedElement.focus();
-            }
-        }
-
-        map.on('click', closeSidebar);
-
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') closeSidebar();
+            if (e.key !== 'Escape') return;
+            if (byId('filter-sheet').classList.contains('open')) closeFilter();
+            else if (byId('menu').classList.contains('open')) closeMenu();
+            else if (detailPanel.classList.contains('open')) closeDetail();
+            else if (byId('topbar').classList.contains('searching')) closeSearch();
         });
 
-        function updateVisibleNewsCount() {
-            const bounds = map.getBounds();
-            const visibleNews = newsData.filter(news => matchesFilter(news) && bounds.contains([news.location.lat, news.location.lng]));
-
-            if (visibleNews.length > 0) {
-                areaNewsBtn.style.display = 'flex';
-                areaNewsCount.textContent = `このエリアのニュース (${visibleNews.length}件)`;
-            } else {
-                areaNewsBtn.style.display = 'none';
-            }
-        }
-
-        map.on('moveend', updateVisibleNewsCount);
-
-
-        // ジャンルごとの絵文字(MOOD_EMOJIは冒頭の定数)
-        function moodEmoji(category) {
-            return MOOD_EMOJI[category] ? MOOD_EMOJI[category] + ' ' : '';
-        }
-
         // newsData を元に地図上へピンを立てる(クラスタリング対応。データ読み込み完了後に呼ばれる)
-        // 2026-10-24: 軽量化のため、ピンを「1個ずつHTML要素」から「canvasに描く丸」(circleMarker)
-        // に変更した(preferCanvas)。以前、重なったピンをずらして散らしたら千件超のDOM要素で
-        // 重くなったが、canvas描画なら数千件でも軽い。また、クラスタ(丸い数字)をクリックしたら
-        // 拡大ではなく一覧パネルを開く(openClusterList)。同じ座標に何件重なっていても
-        // 一覧から全部読めるので、従来のspiderfy(弾けて広がる操作)は不要になった。
+        // ピンは「canvasに描く丸」(circleMarker)。クラスタ(丸い数字)を押すと、その範囲へ拡大する。
         function renderMap() {
             if (clusterGroup) {
                 map.removeLayer(clusterGroup);
@@ -1369,11 +1273,16 @@
             clusterGroup = L.markerClusterGroup({
                 maxClusterRadius: 55,
                 showCoverageOnHover: false,
-                zoomToBoundsOnClick: false, // クリックは「拡大」ではなく「一覧を開く」に使う
+                zoomToBoundsOnClick: false,
                 chunkedLoading: true,
                 animate: false
             });
-            clusterGroup.on('clusterclick', (e) => openClusterList(e.layer, e.latlng));
+            // クラスタを押す: その範囲へ拡大し、一覧(この範囲)を半分ひらく
+            clusterGroup.on('clusterclick', (e) => {
+                activeTab = 'range';
+                try { map.fitBounds(e.layer.getBounds().pad(0.25), { maxZoom: 12 }); } catch (err) { /* 何もしない */ }
+                if (!isDesktop()) setSheetState('half');
+            });
 
             const markers = [];
 
@@ -1388,15 +1297,13 @@
                     fillOpacity: 0.95,
                     color: isSponsored ? '#eab308' : '#ffffff',
                     weight: isSponsored ? 3 : 2,
-                    bubblingMouseEvents: false, // ピンのクリックで地図のclickが走ってサイドバーが閉じるのを防ぐ
+                    bubblingMouseEvents: false, // ピンのクリックで地図のclickが走って閉じるのを防ぐ
                     newsId: news.id
                 });
 
-                marker.on('click', function (e) {
-                    const containerPoint = map.latLngToContainerPoint(e.latlng);
-                    const side = (containerPoint.x < window.innerWidth / 2) ? 'left' : 'right';
-                    lastListState = null;
-                    openSidebar(news, side);
+                marker.on('click', function () {
+                    if (!isDesktop()) setSheetState('peek');
+                    openSidebar(news);
                 });
 
                 marker.bindTooltip(`
@@ -1417,353 +1324,14 @@
 
             clusterGroup.addLayers(markers);
             map.addLayer(clusterGroup);
-
-            buildLegend();
-            updateVisibleNewsCount();
         }
 
         // ------------------------------------------------------------------
-        // おすすめニュースの帯(地図の最上部に横へ流れ続ける)
-        // おすすめ度(score)が高く、新しめの記事を最大24件、毎回少し並びを変えて流す。
-        // 項目をクリックすると、その場所へ飛んで記事詳細を開く。マウスを載せると止まる。
+        // 出来事(世界の複数の国のトップニュースに同時に出ている話題)
+        // 地図上の脈打つ円 / 上部の横スクロール帯 / 詳細 / 一覧の「大事件」タブ
         // ------------------------------------------------------------------
-        function buildTicker() {
-            const tickerEl = document.getElementById('ticker');
-            const track = document.getElementById('ticker-track');
-            if (!tickerEl || !track) return;
+        function tierFromCount(n) { return n >= 12 ? 'major' : (n >= 8 ? 'big' : 'notable'); }
 
-            const now = Date.now();
-            const pool = newsData.filter(n => !n.isSponsored && n.location);
-            const fresh = pool.filter(n => {
-                const t = portalNewsScore(n);
-                return t === -Infinity || (now - t) < 72 * 3600 * 1000;
-            });
-            const base = fresh.length >= 8 ? fresh : pool;
-            const picked = base
-                .map(n => ({ n, k: (n.score || 3) + Math.random() * 1.5 }))
-                .sort((a, b) => b.k - a.k)
-                .slice(0, 24)
-                .map(x => x.n);
-
-            if (picked.length === 0) {
-                tickerEl.classList.remove('ticker-on');
-                return;
-            }
-
-            const itemsHtml = picked.map(n => `
-                <button type="button" class="ticker-item" onclick="goToNews(${n.id})">
-                    <span class="ticker-dot" style="background:${escapeHtml(n.color)}"></span>
-                    <span>${moodEmoji(n.category)}${escapeHtml(n.title)}</span>
-                    <span class="ticker-place">${escapeHtml(n.location.name)}</span>
-                </button>`).join('');
-            // 同じ内容を2回並べて、-50%まで動かすと継ぎ目なく繰り返す
-            track.innerHTML = itemsHtml + itemsHtml;
-            track.style.setProperty('--ticker-duration', (picked.length * 8) + 's');
-            tickerEl.classList.add('ticker-on');
-        }
-
-        // ------------------------------------------------------------------
-        // ポータル(総合ニュース一覧)パネル
-        // アクセス直後に、地図を見なくても完結する「ニュースサイトのトップページ」的な
-        // 一覧をまず見せるための機能。カテゴリタブ・注目ニュース・全件リストで構成する。
-        // ------------------------------------------------------------------
-        let portalActiveCategory = null; // null = 総合(全カテゴリ)
-        let portalListLimit = 60; // 総合パネルのリストは60件ずつ表示し「もっと見る」で追加
-        let portalShowBookmarkedOnly = false;
-        window.togglePortalBookmarkedOnly = function () {
-            portalShowBookmarkedOnly = !portalShowBookmarkedOnly;
-            portalListLimit = 60;
-            renderPortal();
-        };
-
-        window.setPortalCategory = function (category) {
-            portalActiveCategory = (portalActiveCategory === category) ? null : category;
-            portalListLimit = 60;
-            renderPortal();
-        };
-
-        window.openPortal = function () {
-            document.getElementById('portal-panel').classList.remove('portal-hidden');
-            ensurePortalPreviewMap();
-        };
-
-        window.closePortal = function () {
-            document.getElementById('portal-panel').classList.add('portal-hidden');
-        };
-
-        // ミニ地図プレビュー(常に見える小さい地図。地図機能自体が見過ごされないための導線)
-        let portalPreviewMap = null;
-        function ensurePortalPreviewMap() {
-            if (portalPreviewMap) { setTimeout(() => portalPreviewMap.invalidateSize(), 30); return; }
-            const el = document.getElementById('portal-map-preview');
-            if (!el) return;
-            portalPreviewMap = L.map('portal-map-preview', {
-                zoomControl: false, dragging: false, scrollWheelZoom: false,
-                doubleClickZoom: false, boxZoom: false, keyboard: false,
-                touchZoom: false, attributionControl: false, tap: false
-            }).setView([20.0, 40.0], 1);
-            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                 maxZoom: 19
-            }).addTo(portalPreviewMap);
-            setTimeout(() => portalPreviewMap.invalidateSize(), 30);
-        }
-
-        // ミニ地図プレビューをクリックした時、実際の地図画面のサイズまで拡大しながら
-        // 遷移するアニメーション。地図がどこにあるか直感的に伝わるようにするための演出。
-        window.expandPortalMap = function () {
-            const card = document.getElementById('portal-map-preview-card');
-            if (!card || card.classList.contains('portal-map-expanding')) return;
-            const rect = card.getBoundingClientRect();
-
-            const placeholder = document.createElement('div');
-            placeholder.id = 'portal-map-preview-placeholder';
-            placeholder.style.height = rect.height + 'px';
-            placeholder.style.marginBottom = '16px';
-            card.parentNode.insertBefore(placeholder, card);
-
-            card.style.top = rect.top + 'px';
-            card.style.left = rect.left + 'px';
-            card.style.width = rect.width + 'px';
-            card.style.height = rect.height + 'px';
-            card.classList.add('portal-map-expanding');
-            void card.offsetHeight; // 強制リフロー
-
-            requestAnimationFrame(() => {
-                card.style.top = '0px';
-                card.style.left = '0px';
-                card.style.width = '100vw';
-                card.style.height = '100vh';
-                card.style.borderRadius = '0px';
-            });
-
-            const start = performance.now();
-            const duration = 480;
-            function tick(now) {
-                if (portalPreviewMap) portalPreviewMap.invalidateSize();
-                if (now - start < duration) {
-                    requestAnimationFrame(tick);
-                } else {
-                    closePortal();
-                    card.classList.remove('portal-map-expanding');
-                    card.style.top = '';
-                    card.style.left = '';
-                    card.style.width = '';
-                    card.style.height = '';
-                    card.style.borderRadius = '';
-                    const ph = document.getElementById('portal-map-preview-placeholder');
-                    if (ph) ph.remove();
-                    map.invalidateSize();
-                }
-            }
-            requestAnimationFrame(tick);
-        };
-
-        window.expandPortalList = function () {
-            portalListLimit += 60;
-            renderPortal();
-        };
-
-        function portalNewsScore(news) {
-            const iso = news.firstSeenAt || news.publishedAt;
-            const d = iso ? new Date(iso).getTime() : NaN;
-            return isNaN(d) ? -Infinity : d;
-        }
-
-        // 総合画面の「国・地域」絞り込み(地域チップ → 選ぶとその地域の国チップが出る)
-        const PORTAL_REGION_ORDER = ['日本', '東アジア', '東南アジア', '南アジア', '中東', 'アフリカ北部', 'アフリカ南部・東部', '西欧', '東欧・ロシア', '北米', '中南米', 'オセアニア'];
-        let portalActiveRegion = null;
-        let portalActiveCountry = null;
-
-        window.setPortalRegion = function (region) {
-            portalActiveRegion = (portalActiveRegion === region) ? null : region;
-            portalActiveCountry = null;
-            portalListLimit = 60;
-            renderPortal();
-        };
-        window.setPortalCountry = function (country) {
-            portalActiveCountry = (portalActiveCountry === country) ? null : country;
-            portalListLimit = 60;
-            renderPortal();
-        };
-        window.openSidebarFromPortal = function (id) {
-            const news = newsData.find(n => n.id === id);
-            if (!news) return;
-            lastListState = null;
-            openSidebar(news, 'right');
-        };
-
-        // [名前, 件数] の配列から、絞り込みチップの行(先頭に行ラベル)を作る
-        function portalChipRow(label, entries, activeKey, handlerName) {
-            if (entries.length === 0) return '';
-            const chips = entries.map(([key, count]) => {
-                const isActive = activeKey === key;
-                const keyAttr = escapeHtml(key).replace(/"/g, '&quot;');
-                return `<button type="button" class="portal-tab ${isActive ? 'portal-tab-active' : ''}" onclick="${handlerName}(&quot;${keyAttr}&quot;)">${escapeHtml(key)} <span class="opacity-60">${count}</span></button>`;
-            }).join('');
-            return `<span class="portal-row-label">${label}</span>${chips}`;
-        }
-
-        function renderPortal() {
-            const tabsEl = document.getElementById('portal-tabs');
-            const regionsEl = document.getElementById('portal-regions');
-            const countriesEl = document.getElementById('portal-countries');
-            const featuredEl = document.getElementById('portal-featured');
-            const listEl = document.getElementById('portal-list');
-            if (!tabsEl || !featuredEl || !listEl) return;
-
-            const bookmarkToggleBtn = document.getElementById('portal-bookmark-toggle');
-            if (bookmarkToggleBtn) {
-                bookmarkToggleBtn.classList.toggle('bg-amber-100', portalShowBookmarkedOnly);
-                bookmarkToggleBtn.classList.toggle('dark:bg-amber-900/40', portalShowBookmarkedOnly);
-                bookmarkToggleBtn.classList.toggle('text-amber-700', portalShowBookmarkedOnly);
-                bookmarkToggleBtn.classList.toggle('dark:text-amber-300', portalShowBookmarkedOnly);
-                bookmarkToggleBtn.querySelector('i').className = portalShowBookmarkedOnly ? 'ph-fill ph-bookmark-simple text-lg' : 'ph ph-bookmark-simple text-lg';
-            }
-
-            const categories = Array.from(allCategoriesSet).sort((x, y) => genreRank(x) - genreRank(y));
-            tabsEl.innerHTML = ['<button type="button" class="portal-tab ' + (portalActiveCategory === null ? 'portal-tab-active' : '') + '" onclick="setPortalCategory(null)">総合</button>']
-                .concat(categories.map(cat => {
-                    const isActive = portalActiveCategory === cat;
-                    const catAttr = escapeHtml(cat).replace(/"/g, '&quot;');
-                    return `<button type="button" class="portal-tab ${isActive ? 'portal-tab-active' : ''}" onclick="setPortalCategory(&quot;${catAttr}&quot;)">${moodEmoji(cat)}${escapeHtml(cat)}</button>`;
-                })).join('');
-
-            // ジャンル・ブックマーク・検索で絞った「ベース」(地域・国の件数はこれを数える)
-            const base = newsData.filter(n => {
-                if (!n.location) return false;
-                if (portalActiveCategory !== null && n.category !== portalActiveCategory) return false;
-                if (portalShowBookmarkedOnly && !isBookmarked(n.id)) return false;
-                if (searchQuery) {
-                    const q = searchQuery.toLowerCase();
-                    const haystack = `${n.title || ''} ${n.originalTitle || ''} ${n.location.name || ''} ${n.country || ''}`.toLowerCase();
-                    if (!haystack.includes(q)) return false;
-                }
-                return true;
-            });
-
-            // 地域チップ(固定の並び順。0件の地域は出さない)
-            const regionCounts = new Map();
-            base.forEach(n => { if (n.region) regionCounts.set(n.region, (regionCounts.get(n.region) || 0) + 1); });
-            const regionEntries = PORTAL_REGION_ORDER.filter(r => regionCounts.has(r)).map(r => [r, regionCounts.get(r)]);
-            if (portalActiveRegion && !regionCounts.has(portalActiveRegion)) {
-                portalActiveRegion = null;
-                portalActiveCountry = null;
-            }
-            if (regionsEl) regionsEl.innerHTML = portalChipRow('地域', regionEntries, portalActiveRegion, 'setPortalRegion');
-
-            // 国チップ(地域を選んだときだけ。その地域の国を件数の多い順に)
-            if (countriesEl) {
-                if (portalActiveRegion) {
-                    const countryCounts = new Map();
-                    base.forEach(n => {
-                        if (n.region === portalActiveRegion && n.country) countryCounts.set(n.country, (countryCounts.get(n.country) || 0) + 1);
-                    });
-                    const countryEntries = Array.from(countryCounts.entries()).sort((a, b) => b[1] - a[1]);
-                    if (portalActiveCountry && !countryCounts.has(portalActiveCountry)) portalActiveCountry = null;
-                    countriesEl.innerHTML = portalChipRow('国', countryEntries, portalActiveCountry, 'setPortalCountry');
-                } else {
-                    countriesEl.innerHTML = '';
-                }
-            }
-
-            const pool = base.filter(n => {
-                if (portalActiveRegion && n.region !== portalActiveRegion) return false;
-                if (portalActiveCountry && n.country !== portalActiveCountry) return false;
-                return true;
-            });
-            const sorted = pool.slice().sort((a, b) => portalNewsScore(b) - portalNewsScore(a));
-
-            if (sorted.length === 0) {
-                featuredEl.innerHTML = '';
-                listEl.innerHTML = '<div class="text-center text-gray-500 dark:text-gray-400 mt-10">ニュースが見つかりませんでした</div>';
-                return;
-            }
-
-            const nonSponsored = sorted.filter(n => !n.isSponsored);
-            // 注目の3件は、おすすめ度の高いものを優先して選ぶ
-            const featured = nonSponsored.slice().sort(newsRank).slice(0, 3);
-            const featuredIds = new Set(featured.map(n => n.id));
-            const rest = sorted.filter(n => !featuredIds.has(n.id));
-
-            featuredEl.innerHTML = featured.map(news => {
-                const relTime = formatRelativeTime(news.publishedAt);
-                const safeImg = news.imageUrl ? safeHttpUrl(news.imageUrl, '') : '';
-                const imgHtml = safeImg
-                    ? `<div class="h-32 rounded-lg overflow-hidden mb-2 bg-gray-200 dark:bg-gray-700"><img src="${escapeHtml(safeImg)}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.parentElement.style.display='none';"></div>`
-                    : '';
-                const placeLabel = [news.country, news.location.name].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' ・ ');
-                return `
-                    <div class="portal-featured-card bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl p-4 shadow-sm"
-                         role="button" tabindex="0" onclick="openSidebarFromPortal(${news.id})"
-                         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSidebarFromPortal(${news.id});}">
-                        ${imgHtml}
-                        <div class="flex items-center gap-1.5 mb-2 flex-wrap">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style="background-color: ${escapeHtml(news.color)}">${moodEmoji(news.category)}${escapeHtml(news.category)}</span>
-                            <span class="text-[11px] text-gray-400 dark:text-gray-500">${escapeHtml(placeLabel)}${relTime ? '・' + escapeHtml(relTime) : ''}</span>
-                        </div>
-                        <h3 class="font-extrabold text-sm leading-snug text-gray-900 dark:text-gray-100 mb-1">${escapeHtml(news.title)}</h3>
-                    </div>
-                `;
-            }).join('');
-
-            const visibleRest = rest.slice(0, portalListLimit);
-            listEl.innerHTML = visibleRest.map(news => {
-                const relTime = formatRelativeTime(news.publishedAt);
-                const tag = news.isSponsored
-                    ? '<span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">PR</span>'
-                    : '';
-                const safeImg = news.imageUrl ? safeHttpUrl(news.imageUrl, '') : '';
-                const thumbHtml = safeImg
-                    ? `<div class="w-16 h-16 rounded-lg overflow-hidden shrink-0 bg-gray-200 dark:bg-gray-700"><img src="${escapeHtml(safeImg)}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.parentElement.style.display='none';"></div>`
-                    : '';
-                const placeLabel = [news.country, news.location.name].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' ・ ');
-                return `
-                    <div class="portal-list-item bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl p-4 shadow-sm flex gap-3 items-start"
-                         role="button" tabindex="0" onclick="openSidebarFromPortal(${news.id})"
-                         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSidebarFromPortal(${news.id});}">
-                        ${thumbHtml}
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center gap-2 mb-1.5 flex-wrap">
-                                <span class="w-2.5 h-2.5 rounded-full" style="background-color: ${escapeHtml(news.color)}"></span>
-                                <span class="text-xs font-bold text-gray-500 dark:text-gray-400">${escapeHtml(placeLabel)}</span>
-                                ${relTime ? `<span class="text-[11px] text-gray-400 dark:text-gray-500">・${escapeHtml(relTime)}</span>` : ''}
-                                ${tag}
-                            </div>
-                            <h3 class="font-bold text-sm leading-tight text-gray-900 dark:text-gray-100">${moodEmoji(news.category)}${escapeHtml(news.title)}</h3>
-                        </div>
-                    </div>
-                `;
-            }).join('') + (rest.length > portalListLimit
-                ? `<button type="button" onclick="expandPortalList()" class="w-full text-center text-xs font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl py-3 transition-colors">もっと見る(残り${rest.length - portalListLimit}件)</button>`
-                : '');
-        }
-
-        // ------------------------------------------------------------------
-        // 要約欄の種類。本文を読んで書いた要約(aiSummaryIsHeadlineOnly=false)は「要約」、
-        // 本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する。
-        // ------------------------------------------------------------------
-        // タイトルが日本語(かな・漢字を含む)か。原題のまま公開された記事で「和訳」と表示しないために使う。
-        function isJapaneseText(text) {
-            return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]/.test(String(text || ''));
-        }
-
-        function summaryKindOf(summary, headlineOnly, title) {
-            if (!summary) {
-                if (!isJapaneseText(title)) {
-                    return { label: '原文の見出し', note: 'タイトルはまだ日本語になっていません。詳細は元記事でご確認ください。' };
-                }
-                return { label: 'タイトルの和訳', note: 'タイトルは自動で和訳したものです。誤訳や誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
-            }
-            if (headlineOnly === false) {
-                return { label: '要約', note: '記事の本文をもとに書いた要約です。誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
-            }
-            return { label: '見出しからの推測', note: '本文を読めなかったため、見出しから推測した説明です(一般的な背景の補足を含む場合があります)。詳細は元記事でご確認ください。' };
-        }
-
-        // ------------------------------------------------------------------
-        // 大事件(世界の複数の国のトップニュースに同時に出ている出来事)
-        // 地図上の脈打つ円 / 画面上部の帯 / 詳細パネル / 総合画面の一覧
-        // ------------------------------------------------------------------
         // news_data.json の events を、画面で安全に扱える形に整える(壊れたものは捨てる)
         function normalizeEvent(e) {
             if (!e || typeof e !== 'object' || !e.location || typeof e.location !== 'object') return null;
@@ -1783,26 +1351,34 @@
                     country: String(a.country ?? '')
                 })) : [];
             const placeName = String(e.location.name ?? '');
+            const countriesCount = Math.max(0, Math.round(Number(e.countriesCount) || countries.length));
             return {
                 id,
                 title: String(e.title ?? '') || placeName || '世界が注目している出来事',
                 summary: String(e.summary ?? ''),
                 summaryIsHeadlineOnly: e.summaryIsHeadlineOnly !== false,
                 location: { lat, lng, name: placeName },
-                countriesCount: Math.max(0, Math.round(Number(e.countriesCount) || countries.length)),
+                countriesCount,
                 sourcesCount: Math.max(0, Math.round(Number(e.sourcesCount) || 0)),
                 countries,
-                tier: e.tier === 'major' ? 'major' : 'big',
+                tier: TIER_INFO[e.tier] ? e.tier : tierFromCount(countriesCount),
                 rising: !!e.rising,
                 lastSeenAt: e.lastSeenAt ? String(e.lastSeenAt) : null,
                 articles
             };
         }
+        // 並び: 段階(特大→大事件→注目)→急上昇→国数の多い順
+        function sortEvents(list) {
+            return list.sort((a, b) => (TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank)
+                || (Number(b.rising) - Number(a.rising)) || (b.countriesCount - a.countriesCount)
+                || (b.sourcesCount - a.sourcesCount));
+        }
 
         let eventLayer = null;
 
-        // 円の大きさ(px)。国数が多いほど大きい。スマホ(幅380px前後)でも画面を覆わない範囲に収める
+        // 円の大きさ(px)。国数が多いほど大きい。注目はひと回り小さい。スマホでも画面を覆わない範囲に収める
         function eventDiameter(ev) {
+            if (ev.tier === 'notable') return Math.round(Math.min(72, Math.max(44, 34 + ev.countriesCount * 3.5)));
             const max = ev.tier === 'major' ? 132 : 112;
             return Math.round(Math.min(max, Math.max(56, 40 + ev.countriesCount * 4.5)));
         }
@@ -1812,12 +1388,13 @@
             eventLayer = L.layerGroup();
             eventsData.forEach((ev, i) => {
                 const d = eventDiameter(ev);
+                const tierClass = ev.tier === 'major' ? 'event-major' : (ev.tier === 'notable' ? 'event-notable' : '');
                 const icon = L.divIcon({
                     className: 'event-icon',
                     iconSize: [d, d],
                     iconAnchor: [d / 2, d / 2],
-                    html: `<div class="event-pulse ${ev.tier === 'major' ? 'event-major' : ''}" style="width:${d}px;height:${d}px">` +
-                          `<span class="event-ring"></span><span class="event-ring event-ring-2"></span>` +
+                    html: `<div class="event-pulse ${tierClass}" style="width:${d}px;height:${d}px">` +
+                          `<span class="event-ring"></span>${ev.tier === 'notable' ? '' : '<span class="event-ring event-ring-2"></span>'}` +
                           `<span class="event-core"><b>${Number(ev.countriesCount)}</b><small>カ国</small></span></div>`
                 });
                 // eventPane: ピン(markerPane)やそのクラスタより手前に描く
@@ -1831,7 +1408,7 @@
                 });
                 marker.on('click', () => openEvent(i, false));
                 marker.bindTooltip(`
-                    <div class="text-[10px] font-bold text-rose-600">${ev.tier === 'major' ? '特大' : '大事件'}・${Number(ev.countriesCount)}カ国が報道</div>
+                    <div class="text-[10px] font-bold" style="color:${TIER_INFO[ev.tier].color}">${TIER_INFO[ev.tier].label}・${Number(ev.countriesCount)}カ国が報道</div>
                     <div class="text-xs">${escapeHtml(ev.title)}</div>
                 `, { direction: 'top', offset: [0, -Math.round(d / 2)], className: 'rich-tooltip' });
                 eventLayer.addLayer(marker);
@@ -1839,123 +1416,102 @@
             eventLayer.addTo(map);
         }
 
-        // 画面上部の帯: 国数の多い順に最大EVENT_BANNER_MAX件。0件のときは帯ごと出さない
-        function buildEventBanner() {
-            const bannerEl = document.getElementById('event-banner');
-            const listEl = document.getElementById('event-banner-list');
-            if (!bannerEl || !listEl) return;
-            const top = eventsData
-                .map((ev, i) => ({ ev, i }))
-                .sort((a, b) => (b.ev.countriesCount - a.ev.countriesCount) || (Number(b.ev.rising) - Number(a.ev.rising)))
-                .slice(0, EVENT_BANNER_MAX);
+        // 上の横スクロール帯: 段階順に最大EVENT_STRIP_MAX件。0件のときは帯ごと出さない
+        function buildEventStrip() {
+            const stripEl = byId('event-strip');
+            const listEl = byId('event-strip-list');
+            if (!stripEl || !listEl) return;
+            const top = eventsData.slice(0, EVENT_STRIP_MAX);
             if (top.length === 0) {
-                bannerEl.classList.remove('event-banner-on');
+                stripEl.classList.remove('on');
                 listEl.innerHTML = '';
                 return;
             }
-            listEl.innerHTML = top.map(({ ev, i }) => `
-                <button type="button" class="event-chip" onclick="goToEvent(${i})">
-                    <span class="event-chip-count">${Number(ev.countriesCount)}カ国</span>
+            listEl.innerHTML = top.map((ev, i) => `
+                <button type="button" class="event-chip tier-${escapeHtml(ev.tier)}" onclick="goToEvent(${i})">
+                    <span class="event-chip-top"><span class="tier-badge">${TIER_INFO[ev.tier].label}</span><span class="event-chip-count">${Number(ev.countriesCount)}カ国</span>${ev.rising ? '<span class="event-chip-rise">▲急上昇</span>' : ''}</span>
                     <span class="event-chip-title">${escapeHtml(ev.title)}</span>
-                    ${ev.rising ? '<span class="event-chip-rise">急上昇</span>' : ''}
                 </button>`).join('');
-            bannerEl.classList.add('event-banner-on');
+            stripEl.classList.add('on');
+        }
+        window.toggleEventStrip = function () {
+            const stripEl = byId('event-strip');
+            const collapsed = stripEl.classList.toggle('collapsed');
+            byId('event-strip-head').setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            const caret = byId('event-strip-head').querySelector('i');
+            if (caret) caret.className = collapsed ? 'ph ph-caret-down' : 'ph ph-caret-up';
+            try { localStorage.setItem('sekanews_strip_collapsed', collapsed ? '1' : '0'); } catch (e) { /* 無視 */ }
+        };
+        function restoreEventStripState() {
+            try {
+                if (localStorage.getItem('sekanews_strip_collapsed') === '1') toggleEventStrip();
+            } catch (e) { /* 無視 */ }
         }
 
-        // 総合画面の「いま世界が見ている」一覧
-        function renderPortalEvents() {
-            const el = document.getElementById('portal-events');
-            if (!el) return;
-            if (eventsData.length === 0) { el.innerHTML = ''; return; }
-            const sorted = eventsData.map((ev, i) => ({ ev, i })).sort((a, b) => b.ev.countriesCount - a.ev.countriesCount);
-            el.innerHTML = `<h3 class="text-sm font-extrabold text-rose-700 dark:text-rose-300 mb-2 flex items-center gap-1.5"><span class="event-banner-dot" aria-hidden="true"></span>いま世界が見ている</h3>` +
-                `<div class="space-y-2">` + sorted.map(({ ev, i }) => `
-                <div class="portal-event-card bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900 rounded-xl p-3 flex items-center gap-3"
-                     role="button" tabindex="0" onclick="goToEvent(${i})"
-                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goToEvent(${i});}">
-                    <span class="shrink-0 text-[11px] font-extrabold px-2 py-1 rounded-full bg-rose-600 text-white">${Number(ev.countriesCount)}カ国</span>
-                    <div class="min-w-0 flex-1">
-                        <p class="font-bold text-sm leading-snug text-gray-900 dark:text-gray-100 break-words">${escapeHtml(ev.title)}</p>
-                        <p class="text-[11px] text-gray-500 dark:text-gray-400">${escapeHtml(ev.location.name)}・${Number(ev.sourcesCount)}媒体が報道${ev.rising ? '・急上昇' : ''}</p>
-                    </div>
-                </div>`).join('') + `</div>`;
-        }
-
-        // 大事件の詳細パネル(見出し・要約・「N カ国・M 媒体が報道」・国の一覧・関連記事)
-        function openEventSidebar(ev, side = 'right') {
-            lastFocusedElement = document.activeElement;
-            lastListState = null;
-            sidebarPanel.classList.remove('left-side', 'right-side');
-            sidebarPanel.classList.add(`${side}-side`);
-
+        // 出来事の詳細(見出し・要約・「N カ国・M 媒体が報道」・国の一覧・関連記事)
+        function openEventSidebar(ev) {
             const kind = summaryKindOf(ev.summary, ev.summaryIsHeadlineOnly, ev.title);
+            const tier = TIER_INFO[ev.tier];
             const relTime = formatRelativeTime(ev.lastSeenAt);
             const countriesHtml = ev.countries.map(c =>
-                `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">${escapeHtml(c)}</span>`
+                `<span class="px-2.5 py-1 rounded-full text-xs font-bold" style="background:var(--chip);color:var(--ink-sub)">${escapeHtml(c)}</span>`
             ).join('');
             const articlesHtml = ev.articles.map(a => {
                 const url = safeHttpUrl(a.url, '');
                 if (!url) return '';
                 const meta = [a.sourceName, a.country].filter(Boolean).join(' ・ ');
                 return `<li>
-                    <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
-                       class="block bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl p-3 hover:shadow-md transition-shadow">
-                        <span class="block text-sm font-bold leading-snug text-gray-900 dark:text-gray-100 break-words">${escapeHtml(a.title)}</span>
-                        <span class="block text-[11px] text-gray-500 dark:text-gray-400 mt-1 break-words"><i class="ph ph-arrow-square-out" aria-hidden="true"></i> ${escapeHtml(meta)}</span>
+                    <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="block rounded-xl p-3 border" style="border-color:var(--line)">
+                        <span class="block text-sm font-bold leading-snug break-words">${escapeHtml(a.title)}</span>
+                        <span class="block text-xs mt-1 break-words" style="color:var(--ink-faint)"><i class="ph ph-arrow-square-out" aria-hidden="true"></i> ${escapeHtml(meta)}</span>
                     </a>
                 </li>`;
             }).join('');
             const idx = eventsData.indexOf(ev);
             const reportMailto = `mailto:sekai.news.info@gmail.com` +
-                `?subject=${encodeURIComponent('せかにゅ 誤り報告(大事件): ' + ev.title)}` +
-                `&body=${encodeURIComponent('大事件ID: ' + ev.id + '\n\n【誤りの内容】\n')}`;
+                `?subject=${encodeURIComponent('せかにゅ 誤り報告(出来事): ' + ev.title)}` +
+                `&body=${encodeURIComponent('出来事ID: ' + ev.id + '\n\n【誤りの内容】\n')}`;
 
-            sidebarContent.innerHTML = `
+            showDetail(`
                 <div>
                     <div class="flex items-center gap-2 mb-3 flex-wrap">
-                        <span class="px-2.5 py-1 rounded-full text-xs font-bold text-white" style="background-color: ${ev.tier === 'major' ? '#be123c' : '#e11d48'}">${ev.tier === 'major' ? '特大' : '大事件'}</span>
-                        ${ev.rising ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">急上昇</span>' : ''}
-                        <span class="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1 min-w-0 break-words">
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold text-white" style="background-color: ${tier.color}">${tier.label}</span>
+                        ${ev.rising ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700">▲急上昇</span>' : ''}
+                        <span class="text-sm flex items-center gap-1 min-w-0 break-words" style="color:var(--ink-faint)">
                             <i class="ph-fill ph-map-pin" aria-hidden="true"></i> ${escapeHtml(ev.location.name)}
                         </span>
-                        ${relTime ? `<span class="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1"><i class="ph ph-clock" aria-hidden="true"></i> ${escapeHtml(relTime)}に確認</span>` : ''}
+                        ${relTime ? `<span class="text-sm flex items-center gap-1" style="color:var(--ink-faint)"><i class="ph ph-clock" aria-hidden="true"></i> ${escapeHtml(relTime)}に確認</span>` : ''}
                     </div>
-                    <h2 class="text-2xl font-extrabold text-gray-900 dark:text-gray-100 leading-tight break-words">${escapeHtml(ev.title)}</h2>
-                    <p class="mt-3 text-base font-extrabold text-rose-600 dark:text-rose-400">${Number(ev.countriesCount)}カ国・${Number(ev.sourcesCount)}媒体が報道</p>
+                    <h2 class="text-2xl font-extrabold leading-tight break-words">${escapeHtml(ev.title)}</h2>
+                    <p class="mt-3 text-base font-extrabold tier-count tier-${escapeHtml(ev.tier)}">${Number(ev.countriesCount)}カ国・${Number(ev.sourcesCount)}媒体が報道</p>
                 </div>
 
-                <div class="bg-rose-50 dark:bg-rose-950/40 p-4 rounded-xl border border-rose-100 dark:border-rose-900">
-                    <h3 class="text-sm font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 mb-2">
+                <div class="p-4 rounded-xl border" style="background:var(--chip);border-color:var(--line)">
+                    <h3 class="text-sm font-bold flex items-center gap-1.5 mb-2" style="color:var(--ink-sub)">
                         <i class="ph-fill ph-text-align-left" aria-hidden="true"></i> ${escapeHtml(kind.label)}
                     </h3>
-                    <p class="text-sm text-gray-700 dark:text-gray-200 leading-relaxed font-medium break-words">
+                    <p class="leading-relaxed font-medium break-words" style="font-size:15px">
                         ${ev.summary ? escapeHtml(ev.summary) : '要約はまだありません。下の関連記事からご確認ください。'}
                     </p>
-                    <p class="text-[11px] text-rose-400 dark:text-rose-300/80 mt-2">※ ${escapeHtml(kind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>
+                    <p class="text-xs mt-3" style="color:var(--ink-faint)">※ ${escapeHtml(kind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>
                 </div>
 
                 ${countriesHtml ? `<div>
-                    <h3 class="text-sm font-bold text-gray-700 dark:text-gray-200 mb-2">報じている国</h3>
+                    <h3 class="text-sm font-bold mb-2" style="color:var(--ink-sub)">報じている国</h3>
                     <div class="flex flex-wrap gap-1.5">${countriesHtml}</div>
                 </div>` : ''}
 
                 ${articlesHtml ? `<div>
-                    <h3 class="text-sm font-bold text-gray-700 dark:text-gray-200 mb-2">関連記事</h3>
+                    <h3 class="text-sm font-bold mb-2" style="color:var(--ink-sub)">関連記事</h3>
                     <ul class="space-y-2">${articlesHtml}</ul>
                 </div>` : ''}
 
-                <div class="pt-2 mt-auto">
-                    <button type="button" onclick="copyEventLink(${idx}, this)" class="w-full flex items-center justify-center gap-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-2.5 px-4 rounded-xl transition-colors text-sm">
+                <div>
+                    <button type="button" onclick="copyEventLink(${idx}, this)" class="btn-sub w-full">
                         <i class="ph ph-share-network text-lg" aria-hidden="true"></i> せかにゅでこの出来事をシェア
                     </button>
                 </div>
-            `;
-
-            setTimeout(() => {
-                sidebarPanel.classList.add('sidebar-visible');
-                const closeBtn = sidebarPanel.querySelector('.close-button');
-                if (closeBtn) closeBtn.focus();
-            }, 10);
+            `);
         }
 
         window.copyEventLink = function (idx, btnEl) {
@@ -1964,26 +1520,26 @@
             copyNewsLink(`${location.origin}${location.pathname}#event=${encodeURIComponent(ev.id)}`, btnEl);
         };
 
-        // 大事件を開く。fly=true なら、その場所へ地図を移動してから開く(帯・総合画面から)
+        // 出来事を開く。fly=true なら、その場所へ地図を移動してから開く(帯・一覧から)
         function openEvent(i, fly) {
             const ev = eventsData[i];
             if (!ev) return;
             if (fly) {
-                closePortal();
-                map.flyTo([ev.location.lat, ev.location.lng], Math.min(Math.max(map.getZoom(), 5), 7), { duration: 0.8 });
+                if (!isDesktop()) setSheetState('peek');
+                map.flyTo([ev.location.lat, ev.location.lng], Math.min(Math.max(map.getZoom(), 4), 6), { duration: 0.8 });
             }
-            openEventSidebar(ev, 'right');
+            openEventSidebar(ev);
         }
         window.goToEvent = function (i) { openEvent(i, true); };
 
         function normalizeNewsPayload(data) {
             // 旧形式(配列そのもの)/新形式({generated_at, next_update_at, count, items, events})の
-            // 両方を許容する。eventsが無い・壊れている場合は大事件なし(帯も出さない)として扱う。
+            // 両方を許容する。eventsが無い・壊れている場合は出来事なし(帯も出さない)として扱う。
             if (Array.isArray(data)) {
                 return { items: data, events: [], generated_at: null, next_update_at: null };
             }
             if (data && Array.isArray(data.items)) {
-                const events = Array.isArray(data.events) ? data.events.map(normalizeEvent).filter(Boolean) : [];
+                const events = Array.isArray(data.events) ? sortEvents(data.events.map(normalizeEvent).filter(Boolean)) : [];
                 return {
                     items: data.items,
                     events,
@@ -1998,8 +1554,8 @@
         // ※ ブラウザで index.html を直接ダブルクリックして開く(file://)場合、
         //   fetchがブロックされるため、`python3 -m http.server` 等でローカルサーバー
         //   を立てて開くか、GitHub Pages / Cloudflare Pages にデプロイして見ること。
-        // 2026-07-09: SNSや検索経由でURLに#news=<id>が付いた状態で開かれた場合、
-        // その記事の場所へ地図を移動し、サイドバーを自動で開く(個別記事への固有リンク対応)。
+        // SNSや検索経由でURLに#news=<id>(または#event=<id>)が付いた状態で開かれた場合、
+        // その場所へ地図を移動し、詳細を自動で開く(固有リンク対応)。
         function openNewsFromUrlHash() {
             const evMatch = location.hash.match(/^#event=(.+)$/);
             if (evMatch) {
@@ -2007,25 +1563,23 @@
                 try { evId = decodeURIComponent(evMatch[1]); } catch (e) { return; }
                 const i = eventsData.findIndex(e => e.id === evId);
                 if (i >= 0) {
-                    closePortal();
                     map.setView([eventsData[i].location.lat, eventsData[i].location.lng], 5);
-                    openEventSidebar(eventsData[i], 'right');
+                    openEventSidebar(eventsData[i]);
                 }
                 return;
             }
             const match = location.hash.match(/^#news=(.+)$/);
             if (!match) return;
-            const id = decodeURIComponent(match[1]);
+            let id = '';
+            try { id = decodeURIComponent(match[1]); } catch (e) { return; }
             // URLのハッシュは文字列、news.idは数値なので、文字列に揃えて比較する
             const news = newsData.find(n => String(n.id) === id);
             if (!news || !news.location) return;
-            closePortal();
             map.setView([news.location.lat, news.location.lng], Math.max(map.getZoom(), 6));
-            openSidebar(news, 'right');
+            openSidebar(news);
         }
         async function loadNewsData() {
             let generatedAt = null;
-            let nextUpdateAt = null;
             let loadedReal = false;
             try {
                 const res = await fetch('news_data.json', { cache: 'no-store' });
@@ -2036,13 +1590,12 @@
                 newsData = normalized.items;
                 eventsData = normalized.events;
                 generatedAt = normalized.generated_at;
-                nextUpdateAt = normalized.next_update_at;
                 loadedReal = true;
             } catch (e) {
                 console.warn('news_data.json 読み込み失敗。サンプルデータで表示します。', e);
                 newsData = sampleNewsData;
                 eventsData = [];
-                showStatus('news_data.json を読み込めなかったため、サンプルデータを表示中です。pipeline.py を実行し、ローカルサーバー経由で開いてください。');
+                showStatus('ニュースのデータを読み込めなかったため、サンプルを表示しています。');
             }
 
             if (loadedReal) {
@@ -2057,23 +1610,24 @@
 
             renderMap();
             renderEvents();
-            buildEventBanner();
-            renderPortalEvents();
-            renderPortal();
-            buildTicker();
-            ensurePortalPreviewMap();
+            buildEventStrip();
+            restoreEventStripState();
+            buildFilterSheet();
+            setSheetState('peek');
+            updateSheet();
             openNewsFromUrlHash();
-            todayDateEl.textContent = formatTodayDate();
-            if (generatedAt) showLastUpdated(generatedAt, nextUpdateAt);
+            if (generatedAt) showLastUpdated(generatedAt);
             loadingOverlay.style.display = 'none';
+            map.invalidateSize();
         }
 
+        window.addEventListener('resize', () => {
+            setSheetState(isDesktop() ? 'half' : (sheetState || 'peek'));
+            map.invalidateSize();
+        });
+        setSheetState('peek');
+        if (isDesktop()) setSheetState('half');
         loadNewsData();
-
-        // 日付表示を秒単位のライブ時計として毎秒更新する
-        setInterval(() => {
-            todayDateEl.textContent = formatTodayDate();
-        }, 1000);
     </script>
 </body>
 </html>

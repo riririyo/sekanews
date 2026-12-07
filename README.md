@@ -2,7 +2,8 @@
 
 世界で何が起きているかを、地図を開いた瞬間に一目でわかるようにするサイトです(v2、2026-12〜)。
 
-- **いま世界が見ている大事件**: 世界のたくさんの国のトップニュースに同時に出ている出来事を、地図上の脈打つ円と画面上部の帯で示します。
+- **いま世界が見ている出来事**: 世界のたくさんの国のトップニュースに同時に出ている出来事を、地図上の脈打つ円と画面上部の横スクロール帯で示します。
+  4カ国以上で「注目」、8カ国以上で「大事件」、12カ国以上で「特大」。
 - **日本ではあまり報じられない各地のローカルニュース**: 地方都市のニュースを、ほっこり・珍ニュースも普通に混ぜて地図に並べます。
 - **記事の本文を読んだ要約**: 選ばれた記事は本文を読んで日本語で要約します(本文が取れなかったものは「見出しからの推測」と明示)。
 - **日本・アメリカに偏らない**: 1カ国あたりのピン数に上限があります。
@@ -26,12 +27,18 @@
 1. ②でAIが国別トップの各見出しに付けた `event_key`(英語の短い出来事名。例 `Tanker seized Strait of Hormuz`)を、
    小文字化・記号除去・簡易な語幹処理で正規化し、単語の重なり(Jaccard、既定0.6以上。片方がもう片方にほぼ含まれる場合も同じ出来事)でまとめる。
 2. まとまりごとに「何カ国のトップに入っているか」「何媒体が報じているか」を数える。
-3. **8カ国以上で大事件、12カ国以上は「特大」**(`BIG_EVENT_MIN_COUNTRIES` / `BIG_EVENT_MAJOR_COUNTRIES`)。
-4. 前回の大事件と照合して、id・初出時刻・要約を引き継ぐ。国数が増えた/新しく出たものは `rising: true`(上に並ぶ)。
+3. **4カ国以上で「注目」(`tier: "notable"`)、8カ国以上で大事件(`"big"`)、12カ国以上は「特大」(`"major"`)**
+   (`NOTABLE_EVENT_MIN_COUNTRIES` / `BIG_EVENT_MIN_COUNTRIES` / `BIG_EVENT_MAJOR_COUNTRIES`)。
+4. 前回の出来事と照合して、id・初出時刻・要約を引き継ぐ。国数が増えた/新しく出たものは `rising: true`。
+   並びは **段階(特大→大事件→注目)→急上昇→国数の多い順**。画面の帯には先頭6件を出す。
    **直近24時間(`EVENT_TTL_HOURS`)再検出されなければ消える。**
 5. 場所は、まとまった記事の `place` の多数決(無ければ国名)。代表記事1本の本文を読んで要約し、関連記事を最大10件(国をばらして)持たせる。
+6. **代表記事は、論説・コラム・分析ではなく事実を伝える記事を選ぶ**(`events.looks_like_opinion`)。URLのパス(`/opinion` `/analysis` `/column`
+   `/commentary` `/op-ed` `/blogs` など)、見出しの型(`Opinion:` `What X must do` 疑問形 など)、仕分けAIの `is_opinion` で判定し、
+   取れた本文の元URLも見る。出来事の見出し(`title`)は翻訳ではなく「出来事を伝える中立な見出し」として書かせる。
+   前回の代表が論説だった出来事は、論説でない記事があれば次回に作り直す。
 
-大事件はピン数の上限(`MAX_PINS_TOTAL`)の対象外です。
+出来事はピン数の上限(`MAX_PINS_TOTAL`)の対象外です。
 
 ### ローカル枠の選抜(`pipeline.select_local_pins`)
 
@@ -40,6 +47,10 @@
 - 大事件に含まれる記事は外す(大事件側で表示するため)。URL一致・event_keyが同じ出来事に加えて、
   **大事件の見出し・event_keyに出てくる固有名詞(人名・組織名・地名。国名は除く)が、候補の見出し・event_keyにも出てきたら
   同じ出来事とみなして外す**(言語が違ってevent_keyが割れた同じ記事の漏れ防止)。
+- **同じ話の重複を1つにする**(`pipeline.dedupe_same_story` / `dedupe_items_same_story`、判定は `events.same_story`)。
+  言語が違うだけの同じ話(例: リヴィウのドローン被害を報じた2本)が2つのピンにならないよう、新しい候補どうし・既に地図にあるピンと
+  照合する。同じ国で、event_keyが同じ出来事、または固有名詞(地名・人名)を共有して共通語が2語以上あるものを同じ話とみなし、
+  おすすめ度が高く(同点は英語フィード)本文から要約できたほうだけ残す。マージの最後にも同じ判定をかけるので、既にある重複も次回に解消される。
 - 取得元の種類で点を補正する(`LOCAL_SOURCE_SCORE_BONUS`。都市検索を優先)。国別トップ由来は1回に
   `LOCAL_TOP_FEED_MAX_PER_RUN`(3)件まで(全国ニュース・国政ばかりにしない)。
 - 補正後の `score` の高い順に、**1カ国あたり地図全体の5%(`COUNTRY_SHARE_MAX`。300件なら15件)、日本は10件(`JAPAN_MAX_PINS`)**
@@ -81,7 +92,7 @@
 | `jatext.py` | タイトルが日本語になっているかの判定(修復ステップ用) |
 | `article_body.py` | 記事ページの取得、本文抽出、og:image抽出 |
 | `config.py` | 設定。基本ここの数字をいじるだけ |
-| `index.html` | フロント(地図)。`news_data.json` を読んで、大事件の円・帯とニュースのピンを出す |
+| `index.html` | フロント(地図)。`news_data.json` を読んで、出来事の円・帯とニュースのピンを出す。上のバー・出来事の帯・下のシート(PCは左パネル)の3つだけを地図に重ねる |
 | `info.html` | 利用規約・プライバシー |
 | `news_data.json` | 出力(mainのものは新スキーマのサンプル。Actionsが実データに置き換える) |
 | `tests/` | pytest(取得・AI・大事件・選抜・マージ・本文抽出・通しの動作)とフロントの確認(node) |
@@ -100,7 +111,7 @@
                "isSponsored": false } ],
   "events": [ { "id": "evt-...", "eventKey": "...", "title": "日本語の見出し", "summary": "...", "summaryIsHeadlineOnly": false,
                 "location": {"lat": 0, "lng": 0, "name": "Strait of Hormuz"}, "countriesCount": 15, "sourcesCount": 38,
-                "countries": ["アメリカ", "..."], "tier": "major", "rising": true,
+                "countries": ["アメリカ", "..."], "tier": "major" /* "major" | "big" | "notable" */, "rising": true,
                 "firstSeenAt": "...", "lastSeenAt": "...",
                 "articles": [ {"title": "...", "originalTitle": "...", "url": "...", "sourceName": "...", "country": "..."} ] } ]
 }
@@ -147,7 +158,9 @@ python3 -m pytest -q tests
 ```
 
 ネットワークは使いません(RSS/HTMLのフィクスチャと、モックしたAIで確認します)。`node` があれば、
-`index.html` のJSの構文チェックと、大事件の帯・円・詳細・エスケープの確認(`tests/frontend_check.js`)も走ります。
+`index.html` のJSの構文チェックと、出来事の帯・円・シート・絞り込み・詳細・エスケープの確認(`tests/frontend_check.js`)も走ります。
+Playwright(Chromium)が入っていてCDN(Leaflet・Tailwind)に届く環境では、実ブラウザで配置(部品が重ならない・
+OpenStreetMapのクレジットが隠れない・タップ領域44px以上・シートのドラッグ)も確かめます(`tests/test_layout_browser.py`。無ければ自動でスキップ)。
 
 ## ネットに公開する(無料)
 
@@ -171,7 +184,7 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
 - **更新間隔**: `UPDATE_INTERVAL_MINUTES`(既定120)。`update.yml` のcronと必ず一致させる。フロントの「次回更新予定」に使われる。
 - **ピンの総数・保持期間**: `MAX_PINS_TOTAL`(300)、`ITEM_MAX_AGE_HOURS`(48)、1回に足す件数 `NEW_PINS_PER_RUN`(14)。
 - **国別の上限**: `COUNTRY_SHARE_MAX`(0.05)、`JAPAN_MAX_PINS`(10)。
-- **大事件のしきい値**: `BIG_EVENT_MIN_COUNTRIES`(8)、`BIG_EVENT_MAJOR_COUNTRIES`(12)、`EVENT_KEY_MATCH_JACCARD`(0.6)、`EVENT_TTL_HOURS`(24)。
+- **出来事のしきい値**: `NOTABLE_EVENT_MIN_COUNTRIES`(4)、`BIG_EVENT_MIN_COUNTRIES`(8)、`BIG_EVENT_MAJOR_COUNTRIES`(12)、`EVENT_KEY_MATCH_JACCARD`(0.6)、`EVENT_TTL_HOURS`(24)。
 - **AIに回す見出し数・予算**: `MAX_TRIAGE_PER_RUN`(250)、`TRIAGE_BATCH_SIZE`(35)、`TOP_TRIAGE_PER_COUNTRY`(5)、`AI_TRIAGE_TOKEN_BUDGET`(仕分けの上限)、`AI_RUN_TOKEN_BUDGET`(修復を回す上限)、`REPAIR_MAX_PER_RUN`(20)。1回約6万トークン。
 - **ローカル枠の質**: `LOCAL_SOURCE_SCORE_BONUS`、`LOCAL_TOP_FEED_MAX_PER_RUN`。
 - **取得元**: `NEWS_COUNTRIES`(国別トップ)、`LOCAL_CITIES`(都市検索)、`ENABLE_TOP_FEEDS` / `ENABLE_LOCAL_CITY_FEEDS`、面白系の `FUNNY_*`。
@@ -212,4 +225,4 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
   しきい値を下げるなら `BIG_EVENT_MIN_COUNTRIES`。
 - 「見出しからの推測」ばかりになる → ログの `[PAGE] 本文なし内訳` で理由(`gnews_resolve_failed` / `http_403` / `no_body` など)を確認。
 - 地図にサンプルデータしか出ない → `index.html` を file:// で開いていないか確認。ローカルサーバー経由 or デプロイ後のURLで開く。
-- 画面左下に「更新が長時間止まっている」と出る → GitHub Actionsの実行履歴でエラーを確認。
+- 一覧の先頭に「更新が長時間止まっている可能性があります」と出る → GitHub Actionsの実行履歴でエラーを確認。
