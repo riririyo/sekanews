@@ -67,7 +67,7 @@
             --safe-top: env(safe-area-inset-top, 0px);
             --safe-bottom: env(safe-area-inset-bottom, 0px);
             --topbar-h: calc(56px + var(--safe-top));
-            --peek-h: calc(68px + var(--safe-bottom));
+            --peek-h: calc(192px + var(--safe-bottom));
             --panel-w: 400px;
             --ink: #111827;
             --ink-sub: #4b5563;
@@ -161,9 +161,9 @@
             scroll-snap-type: x proximity; scroll-padding-left: 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none;
         }
         #event-strip-list::-webkit-scrollbar { display: none; }
-        #event-strip.collapsed #event-strip-list { display: none; }
+        #event-strip.collapsed #event-strip-list { display: none !important; }
         .event-chip {
-            flex: 0 0 auto; width: 232px; min-height: 68px; text-align: left;
+            flex: 0 0 min(82vw, 340px); width: min(82vw, 340px); min-width: min(82vw, 340px); box-sizing: border-box; min-height: 68px; text-align: left;
             display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 8px 12px;
             border-radius: 14px; border: none; border-left: 5px solid var(--tier, #e11d48);
             background: var(--surface-solid); color: var(--ink);
@@ -218,9 +218,22 @@
             #event-strip-head .dot { animation: none; }
         }
 
-        .rich-tooltip { background: white !important; border: none !important; border-radius: 12px !important; box-shadow: 0 4px 15px rgba(0,0,0,0.1) !important; padding: 8px 12px !important; font-weight: 600; color: #1f2937; max-width: 260px; white-space: normal !important; }
+        .rich-tooltip { background: white !important; border: none !important; border-radius: 12px !important; box-shadow: 0 4px 15px rgba(0,0,0,0.1) !important; padding: 8px 12px !important; font-weight: 600; color: #1f2937; width: max-content; max-width: min(260px, 70vw); white-space: normal !important; }
         .rich-tooltip::before { display: none; }
         .dark .rich-tooltip { background: #1f2937 !important; color: #f3f4f6; }
+
+        /* ---- 閉じたシートに見える見出し(スマホ。開かなくても読める) ---- */
+        #peek-news { display: none; flex-shrink: 0; flex-direction: column; gap: 6px; padding: 2px 12px 10px; }
+        #sheet.sheet-peek #peek-news { display: flex; }
+        .peek-card { width: 100%; height: 58px; box-sizing: border-box; text-align: left; padding: 5px 12px; border: none; border-radius: 10px; background: var(--chip); border-left: 5px solid var(--genre, #9ca3af); color: var(--ink); display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+        .peek-card .m { font-size: 11px; line-height: 14px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .peek-card .m b { font-weight: 800; color: var(--genre-ink, var(--ink-sub)); margin-right: 6px; }
+        .peek-card .t { font-size: 13px; font-weight: 700; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+        .peek-empty { font-size: 13px; color: var(--ink-faint); padding: 8px 4px; line-height: 1.6; }
+        .cluster-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 10px; font-size: 14px; font-weight: 800; }
+        .cluster-head span { flex: 1; min-width: 0; }
+        .cluster-zoom { height: 36px; padding: 0 12px; border: none; border-radius: 18px; background: var(--chip); color: var(--ink-sub); font-size: 13px; font-weight: 800; white-space: nowrap; }
+        @media (min-width: 900px) { #peek-news, #sheet.sheet-peek #peek-news { display: none; } }
 
         /* ---- 下のシート(PCでは左のパネル) ---- */
         #sheet {
@@ -360,7 +373,7 @@
             #sheet-handle { margin: 0; }
             #sheet-body { display: flex !important; }
             #event-strip { left: var(--panel-w); top: var(--topbar-h); }
-            .event-chip { width: 260px; }
+            .event-chip { flex-basis: 300px; width: 300px; min-width: 300px; }
             #detail { left: 0; right: auto; top: var(--topbar-h); width: var(--panel-w); border-radius: 0; transform: translateX(-105%); box-shadow: 4px 0 24px rgba(0,0,0,.25); }
             #detail.open { transform: none; }
             #filter-sheet { left: 50%; right: auto; bottom: auto; top: 50%; width: 560px; max-height: 80vh; border-radius: 18px; transform: translate(-50%, -40%); opacity: 0; }
@@ -414,6 +427,7 @@
                 <span id="sheet-toggle"><span id="sheet-toggle-text">一覧をひらく</span><i class="ph ph-caret-up" aria-hidden="true"></i></span>
             </button>
         </div>
+        <div id="peek-news" aria-label="いまの範囲の見出し"></div>
         <div id="sheet-body">
             <div id="sheet-tabs" role="tablist" aria-label="一覧の切り替え"></div>
             <div id="sheet-scroll">
@@ -904,6 +918,8 @@
         let sheetState = 'peek';
         let activeTab = 'range';      // range=この範囲 / all=すべて / events=大事件 / saved=保存
         let listLimit = LIST_PAGE;
+        let clusterItems = [];        // 地図のまるい数字を押したときの、その中のニュース
+        let clusterBounds = null;
         const sheetEl = byId('sheet');
 
         function safeBottomPx() {
@@ -914,7 +930,7 @@
             const vh = window.innerHeight || 800;
             const tb = byId('topbar');
             const top = (tb && tb.getBoundingClientRect && tb.getBoundingClientRect().bottom) || 60;
-            return { peek: 68 + safeBottomPx(), half: Math.round(vh * 0.52), full: Math.max(200, Math.round(vh - top - 6)) };
+            return { peek: 192 + safeBottomPx(), half: Math.round(vh * 0.52), full: Math.max(200, Math.round(vh - top - 6)) };
         }
         function setSheetState(state, noAnim) {
             sheetState = state;
@@ -1001,6 +1017,7 @@
             if (tab === 'all') return filteredNews().sort(newsRecent);
             if (tab === 'saved') { const bm = getBookmarks(); return newsData.filter(n => n.location && bm.has(n.id)).sort(newsRecent); }
             if (tab === 'events') return eventsData.slice();
+            if (tab === 'cluster') return clusterItems.slice().sort(newsRank);
             return viewNews().sort(newsRank);
         }
         function renderTabs() {
@@ -1011,6 +1028,7 @@
                 ['events', '出来事', eventsData.length],
                 ['saved', '保存', newsData.filter(n => bm.has(n.id)).length]
             ];
+            if (clusterItems.length) tabs.unshift(['cluster', '選んだ場所', clusterItems.length]);
             byId('sheet-tabs').innerHTML = tabs.map(([k, label, n]) =>
                 `<button type="button" role="tab" class="seg" aria-selected="${activeTab === k}" onclick="setTab('${k}')">${label}<small>${n}</small></button>`
             ).join('');
@@ -1069,8 +1087,11 @@
             }
             const shown = items.slice(0, listLimit);
             let html = '';
-            if (activeTab === 'events') html = shown.map((ev, i) => eventRowHtml(ev, eventsData.indexOf(ev))).join('');
-            else html = shown.map(newsRowHtml).join('');
+            if (activeTab === 'cluster') {
+                html += `<div class="cluster-head"><span>この場所のニュース ${items.length}件</span><button type="button" class="cluster-zoom" onclick="zoomToCluster()"><i class="ph ph-magnifying-glass-plus" aria-hidden="true"></i> ここを拡大</button></div>`;
+            }
+            if (activeTab === 'events') html += shown.map((ev, i) => eventRowHtml(ev, eventsData.indexOf(ev))).join('');
+            else html += shown.map(newsRowHtml).join('');
             if (items.length > shown.length) html += `<button type="button" class="more-btn" onclick="showMoreList()">もっと見る(残り${items.length - shown.length}件)</button>`;
             listEl.innerHTML = html;
         }
@@ -1082,16 +1103,41 @@
 
         // 上のバーの「絞り込み」バッジ・地図・一覧・件数をまとめて更新
         function refreshAll() {
+            clusterItems = []; clusterBounds = null;
+            if (activeTab === 'cluster') activeTab = 'range';
             renderMap();
             updateSheet();
             buildFilterSheet();
         }
         function updateSheet() {
-            const n = viewNews().length;
+            const inView = viewNews();
+            const n = inView.length;
             byId('peek-label').innerHTML = `この範囲のニュース <b>${n}件</b>`;
+            renderPeekNews(inView);
             renderTabs();
             if (sheetState !== 'peek' || isDesktop()) renderList();
         }
+        // 閉じたシートの中の、横に流れる見出し(開かなくても読める)
+        function renderPeekNews(inView) {
+            const el = byId('peek-news');
+            if (!el) return;
+            const top = inView.slice().sort(newsRank).slice(0, 2);
+            if (top.length === 0) {
+                el.innerHTML = '<p class="peek-empty">この範囲にはニュースがありません。地図を動かすか、縮小してみてください。</p>';
+                return;
+            }
+            el.innerHTML = top.map(news => {
+                const rel = formatRelativeTime(news.publishedAt || news.firstSeenAt);
+                return `<button type="button" class="peek-card" style="--genre:${escapeHtml(news.color || '#9ca3af')}" onclick="goToNews(${Number(news.id)})">
+                    <span class="m"><b>${escapeHtml(news.category)}</b>${escapeHtml(placeLabel(news))}${rel ? ' ・ ' + escapeHtml(rel) : ''}</span>
+                    <span class="t">${escapeHtml(news.title)}</span></button>`;
+            }).join('');
+        }
+        window.zoomToCluster = function () {
+            if (!clusterBounds) return;
+            try { map.fitBounds(clusterBounds, { maxZoom: 12 }); } catch (err) { /* 何もしない */ }
+            if (!isDesktop()) setSheetState('peek');
+        };
         let sheetTimer = null;
         function scheduleSheetUpdate() {
             clearTimeout(sheetTimer);
@@ -1265,13 +1311,26 @@
         });
 
         // newsData を元に地図上へピンを立てる(クラスタリング対応。データ読み込み完了後に呼ばれる)
-        // ピンは「canvasに描く丸」(circleMarker)。クラスタ(丸い数字)を押すと、その範囲へ拡大する。
+        // ピンは「canvasに描く丸」(circleMarker)。クラスタ(丸い数字)を押すと、拡大せずその中のニュースを一覧に出す。
+        let pinMarkers = [];
+        // 世界全体では小さく、寄るほど大きく(重なりを減らす)
+        function pinRadius(sponsored) {
+            const z = map.getZoom();
+            const base = z <= 3 ? 6 : (z <= 4 ? 7.5 : 9);
+            return sponsored ? base + 2 : base;
+        }
+        map.on('zoomend', () => {
+            pinMarkers.forEach(m => { try { m.setRadius(pinRadius(!!(m.options && m.options.color === '#eab308'))); } catch (e) { /* 無視 */ } });
+            updateEventSizes();
+        });
         function renderMap() {
             if (clusterGroup) {
                 map.removeLayer(clusterGroup);
             }
             clusterGroup = L.markerClusterGroup({
-                maxClusterRadius: 55,
+                // 世界全体を見ているときは、まとまりを小さく。ズームしなくても個々のニュースが見えるように
+                maxClusterRadius: (z) => (z <= 2 ? 24 : (z <= 3 ? 34 : (z <= 4 ? 44 : 55))),
+                disableClusteringAtZoom: 5,
                 showCoverageOnHover: false,
                 zoomToBoundsOnClick: false,
                 chunkedLoading: true,
@@ -1279,12 +1338,17 @@
             });
             // クラスタを押す: その範囲へ拡大し、一覧(この範囲)を半分ひらく
             clusterGroup.on('clusterclick', (e) => {
-                activeTab = 'range';
-                try { map.fitBounds(e.layer.getBounds().pad(0.25), { maxZoom: 12 }); } catch (err) { /* 何もしない */ }
+                const ids = new Set(e.layer.getAllChildMarkers().map(m => m.options.newsId));
+                clusterItems = newsData.filter(n => ids.has(n.id) && matchesFilter(n));
+                try { clusterBounds = e.layer.getBounds().pad(0.25); } catch (err) { clusterBounds = null; }
+                activeTab = 'cluster'; listLimit = LIST_PAGE;
                 if (!isDesktop()) setSheetState('half');
+                renderTabs(); renderList();
+                const sc = byId('sheet-scroll'); if (sc) sc.scrollTop = 0;
             });
 
             const markers = [];
+            pinMarkers = markers;
 
             newsData.forEach(news => {
                 if (!matchesFilter(news)) return;
@@ -1292,7 +1356,7 @@
                 const isSponsored = !!news.isSponsored;
 
                 const marker = L.circleMarker([news.location.lat, news.location.lng], {
-                    radius: isSponsored ? 11 : 9,
+                    radius: pinRadius(isSponsored),
                     fillColor: news.color,
                     fillOpacity: 0.95,
                     color: isSponsored ? '#eab308' : '#ffffff',
@@ -1378,25 +1442,47 @@
 
         // 円の大きさ(px)。国数が多いほど大きい。注目はひと回り小さい。スマホでも画面を覆わない範囲に収める
         function eventDiameter(ev) {
-            if (ev.tier === 'notable') return Math.round(Math.min(72, Math.max(44, 34 + ev.countriesCount * 3.5)));
-            const max = ev.tier === 'major' ? 132 : 112;
-            return Math.round(Math.min(max, Math.max(56, 40 + ev.countriesCount * 4.5)));
+            let base;
+            if (ev.tier === 'notable') base = Math.min(72, Math.max(44, 34 + ev.countriesCount * 3.5));
+            else base = Math.min(ev.tier === 'major' ? 132 : 112, Math.max(56, 40 + ev.countriesCount * 4.5));
+            // 世界全体では小さく(1つの円が大陸ごと覆わないように)。タップしやすい44pxは下回らない
+            const z = map.getZoom();
+            const k = z <= 2 ? 0.5 : (z <= 3 ? 0.65 : (z <= 4 ? 0.85 : 1));
+            return Math.round(Math.max(44, base * k));
+        }
+        function eventIcon(ev, d) {
+            const tierClass = ev.tier === 'major' ? 'event-major' : (ev.tier === 'notable' ? 'event-notable' : '');
+            return L.divIcon({
+                className: 'event-icon',
+                iconSize: [d, d],
+                iconAnchor: [d / 2, d / 2],
+                html: `<div class="event-pulse ${tierClass}" style="width:${d}px;height:${d}px">` +
+                      `<span class="event-ring"></span>${ev.tier === 'notable' ? '' : '<span class="event-ring event-ring-2"></span>'}` +
+                      `<span class="event-core"><b>${Number(ev.countriesCount)}</b><small>カ国</small></span></div>`
+            });
+        }
+        let eventMarkers = [];
+        function updateEventSizes() {
+            eventMarkers.forEach(({ marker, ev }) => {
+                const d = eventDiameter(ev);
+                marker.setIcon(eventIcon(ev, d));
+                const el = marker.getElement && marker.getElement();
+                if (el) {
+                    el.setAttribute('role', 'button');
+                    el.setAttribute('aria-label', `${ev.title}(${ev.countriesCount}カ国が報道)`);
+                }
+                const tt = marker.getTooltip && marker.getTooltip();
+                if (tt) tt.options.offset = [0, -Math.round(d / 2)];
+            });
         }
 
         function renderEvents() {
             if (eventLayer) map.removeLayer(eventLayer);
             eventLayer = L.layerGroup();
+            eventMarkers = [];
             eventsData.forEach((ev, i) => {
                 const d = eventDiameter(ev);
-                const tierClass = ev.tier === 'major' ? 'event-major' : (ev.tier === 'notable' ? 'event-notable' : '');
-                const icon = L.divIcon({
-                    className: 'event-icon',
-                    iconSize: [d, d],
-                    iconAnchor: [d / 2, d / 2],
-                    html: `<div class="event-pulse ${tierClass}" style="width:${d}px;height:${d}px">` +
-                          `<span class="event-ring"></span>${ev.tier === 'notable' ? '' : '<span class="event-ring event-ring-2"></span>'}` +
-                          `<span class="event-core"><b>${Number(ev.countriesCount)}</b><small>カ国</small></span></div>`
-                });
+                const icon = eventIcon(ev, d);
                 // eventPane: ピン(markerPane)やそのクラスタより手前に描く
                 const marker = L.marker([ev.location.lat, ev.location.lng], { icon, pane: 'eventPane', keyboard: true, riseOnHover: true });
                 marker.on('add', () => {
@@ -1412,6 +1498,7 @@
                     <div class="text-xs">${escapeHtml(ev.title)}</div>
                 `, { direction: 'top', offset: [0, -Math.round(d / 2)], className: 'rich-tooltip' });
                 eventLayer.addLayer(marker);
+                eventMarkers.push({ marker, ev });
             });
             eventLayer.addTo(map);
         }

@@ -131,7 +131,7 @@ def test_mobile_sheet_expands_with_tap_and_collapses_and_does_not_cover_topbar(b
         assert full["t"] >= topbar["b"] - 0.5, "全部ひらいても上のバーは隠さない"
         pg.click("#sheet-head")
         pg.wait_for_timeout(500)
-        assert rect(pg, "#sheet")["h"] < 90
+        assert rect(pg, "#sheet")["h"] < 190
         # 閉じている間は中身(タブ)にフォーカスできない
         assert not rect(pg, "#sheet-body")["vis"]
     finally:
@@ -237,5 +237,74 @@ def test_mobile_sheet_can_be_dragged_with_a_finger(browser):
         assert swipe(-250) == "half"
         assert swipe(-300) == "full"
         assert swipe(700) in ("peek", "half")
+    finally:
+        ctx.close()
+
+
+def _with_events(n):
+    d = json.load(open(os.path.join(ROOT, "news_data.json"), encoding="utf-8"))
+    base = d["events"][0] if d.get("events") else None
+    d["events"] = [] if (n == 0 or not base) else [{**base, "id": f"e{i}", "location": {"lat": 31 + i, "lng": 35 + i, "name": "p"}} for i in range(n)]
+    return json.dumps(d, ensure_ascii=False)
+
+
+def test_one_event_strip_collapsed_hides_card_and_expanded_has_sane_width(browser):
+    ctx, pg = open_page(browser, 390, 844, payload=_with_events(1))
+    try:
+        assert pg.locator(".event-chip").count() == 1
+        w = rect(pg, ".event-chip")["w"]
+        assert 300 <= w <= 342, w  # 82vw=320 前後。1件でも細い縦長にならない
+        assert rect(pg, ".event-chip")["h"] < 130
+        pg.click("#event-strip-head")
+        pg.wait_for_timeout(300)
+        assert not rect(pg, "#event-strip-list")["vis"] and rect(pg, ".event-chip")["w"] == 0
+        assert rect(pg, "#event-strip")["h"] < 50  # ピルだけ
+        pg.click("#event-strip-head")
+        pg.wait_for_timeout(300)
+        assert rect(pg, ".event-chip")["w"] >= 300
+    finally:
+        ctx.close()
+
+
+def test_zero_events_no_strip(browser):
+    ctx, pg = open_page(browser, 390, 844, payload=_with_events(0))
+    try:
+        assert not rect(pg, "#event-strip")["vis"]
+        assert pg.locator(".event-pulse").count() == 0
+    finally:
+        ctx.close()
+
+
+def test_event_tooltip_is_not_a_narrow_column_and_circle_is_smaller_at_world_zoom(browser):
+    ctx, pg = open_page(browser, 390, 844, payload=_with_events(1))
+    try:
+        pg.evaluate("eventLayer.eachLayer(m => m.openTooltip())")
+        pg.wait_for_timeout(300)
+        tt = rect(pg, ".leaflet-tooltip")
+        assert tt["w"] >= 150 and tt["h"] < 120, tt
+        d = rect(pg, ".event-pulse")
+        assert 44 <= d["w"] <= 90, d
+    finally:
+        ctx.close()
+
+
+def test_peek_shows_headlines_and_cluster_tap_lists_news_without_zooming(browser):
+    ctx, pg = open_page(browser, 390, 844)
+    try:
+        cards = pg.locator("#peek-news .peek-card")
+        assert cards.count() >= 1 and rect(pg, "#peek-news")["vis"]
+        assert len(pg.inner_text("#peek-news").strip()) > 10
+        sheet, attr = rect(pg, "#sheet"), rect(pg, ".leaflet-control-attribution")
+        assert attr["b"] <= sheet["t"] + 0.5
+        z0 = pg.evaluate("map.getZoom()")
+        pg.evaluate("document.querySelector('.leaflet-marker-icon.marker-cluster') && document.querySelector('.leaflet-marker-icon.marker-cluster').click()")
+        pg.wait_for_timeout(500)
+        assert pg.evaluate("map.getZoom()") == z0, "クラスタを押しても拡大しない"
+        assert pg.evaluate("sheetState") == "half" and pg.evaluate("activeTab") == "cluster"
+        assert pg.locator("#sheet-list .news-row").count() >= 2
+        assert pg.locator(".cluster-zoom").count() == 1
+        pg.locator("#sheet-list .news-row").first.click()
+        pg.wait_for_timeout(600)
+        assert rect(pg, "#detail")["vis"]
     finally:
         ctx.close()

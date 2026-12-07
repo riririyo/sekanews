@@ -112,7 +112,7 @@ test('サンプルJSON: 出来事は段階順(特大→大事件→注目)、円
   assert.strictEqual(h.rec.eventMarkers.length, 3);
   const sizes = h.rec.eventMarkers.map(m => m.options.icon.iconSize[0]);
   assert.ok(sizes[0] > sizes[1] && sizes[1] > sizes[2], '特大 > 大事件 > 注目: ' + sizes);
-  assert.ok(sizes[0] <= 132 && sizes[1] >= 56 && sizes[2] >= 44 && sizes[2] <= 72, 'スマホで画面を覆わない大きさ: ' + sizes);
+  assert.ok(sizes[0] <= 132 && sizes[1] >= 44 && sizes[2] >= 44 && sizes[2] <= 72, 'スマホで画面を覆わない大きさ: ' + sizes);
   const htmls = h.rec.eventMarkers.map(m => m.options.icon.html);
   assert.ok(htmls[0].includes('event-major') && !htmls[1].includes('event-major') && !htmls[1].includes('event-notable'));
   assert.ok(htmls[2].includes('event-notable'), '注目は控えめなスタイル');
