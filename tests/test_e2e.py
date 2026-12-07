@@ -202,6 +202,16 @@ def test_end_to_end_dry_run(env, monkeypatch, capsys):
         if it["aiSummaryIsHeadlineOnly"] is False:
             assert it["imageUrl"] and it["aiSummary"].startswith("本文に基づく")
 
+    # --- 出力JSONがフロントでそのまま描画できる(nodeがあれば) ---
+    import shutil
+    import subprocess
+    import os
+    if shutil.which("node"):
+        r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), "frontend_check.js")], capture_output=True, text=True,
+                           env={**os.environ, "NEWS_DATA_JSON": str(out)})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "pipelineの出力JSON" in r.stdout
+
     # --- 本文は保存しない / 仕分けの上限 ---
     assert "SECRET-ARTICLE-BODY" not in out.read_text(encoding="utf-8")
     assert client.calls["triage"] >= 1 and client.calls["body"] >= 1 and client.calls["headline"] >= 1

@@ -12,12 +12,12 @@
 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>せかにゅ - 笑える・ほっこり世界のニュース</title>
-    <meta name="description" content="爆笑・ほっこり・動物・ちょっと意外。世界のゆるいニュースをAIが日本語にして、地図で見つけられる「せかにゅ」。">
+    <title>せかにゅ - 世界のニュースを地図で</title>
+    <meta name="description" content="いま世界が注目している出来事と、日本ではあまり報じられない各地のローカルニュースを、日本語の要約つきで地図から探せる「せかにゅ」。">
 
     <!-- OGP / Twitter Card -->
-    <meta property="og:title" content="せかにゅ | 笑える・ほっこり世界のニュース">
-    <meta property="og:description" content="爆笑・ほっこり・動物・ちょっと意外。世界のゆるいニュースを地図で見つけるサービス。">
+    <meta property="og:title" content="せかにゅ | 世界のニュースを地図で">
+    <meta property="og:description" content="いま世界が注目している出来事と、日本ではあまり報じられない各地のローカルニュースを地図で見つけるサービス。">
     <meta property="og:type" content="website">
     <meta property="og:image" content="https://sekanews.com/ogp-image.png">
     <meta property="og:url" content="https://sekanews.com/">
@@ -81,11 +81,137 @@
             outline: none;
         }
 
-        .spike-ring { animation: spike-pulse 1.6s ease-in-out infinite; }
-        @keyframes spike-pulse {
-            0%, 100% { filter: drop-shadow(0 0 0px rgba(220,38,38,0.7)); }
-            50% { filter: drop-shadow(0 0 7px rgba(220,38,38,0.95)); }
+        /* ------------------------------------------------------------------
+           大事件(世界の複数の国のトップニュースに同時に出ている出来事)
+           ・地図上: 国数に応じた大きさの、脈打つ円。ピンのクラスタより手前(eventPane)に描く。
+           ・画面上部: 「いま世界が見ている」の帯(最大5件)
+           ------------------------------------------------------------------ */
+        .event-icon { background: none; border: none; }
+        .event-pulse {
+            position: relative;
+            border-radius: 50%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: radial-gradient(circle, rgba(225, 29, 72, 0.55) 0%, rgba(225, 29, 72, 0.28) 70%, rgba(225, 29, 72, 0.12) 100%);
+            border: 2px solid rgba(225, 29, 72, 0.9);
+            box-shadow: 0 0 18px rgba(225, 29, 72, 0.45);
         }
+        .event-pulse.event-major {
+            background: radial-gradient(circle, rgba(159, 18, 57, 0.78) 0%, rgba(190, 18, 60, 0.45) 70%, rgba(190, 18, 60, 0.2) 100%);
+            border: 3px solid #be123c;
+            box-shadow: 0 0 30px rgba(190, 18, 60, 0.7);
+        }
+        .event-pulse:hover, .event-pulse:focus-visible { filter: brightness(1.12); outline: none; }
+        .event-ring {
+            position: absolute;
+            inset: -2px;
+            border-radius: 50%;
+            border: 2px solid rgba(225, 29, 72, 0.8);
+            pointer-events: none;
+            animation: event-pulse 2.4s ease-out infinite;
+        }
+        .event-major .event-ring { border-color: rgba(190, 18, 60, 0.95); animation-duration: 1.7s; }
+        .event-ring.event-ring-2 { animation-delay: 1.2s; }
+        .event-major .event-ring.event-ring-2 { animation-delay: 0.85s; }
+        @keyframes event-pulse {
+            0% { transform: scale(1); opacity: 0.85; }
+            100% { transform: scale(1.7); opacity: 0; }
+        }
+        .event-core {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            line-height: 1.05;
+            color: #fff;
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+            pointer-events: none;
+        }
+        .event-core b { font-size: 18px; font-weight: 800; }
+        .event-core small { font-size: 9px; font-weight: 700; }
+        @media (prefers-reduced-motion: reduce) {
+            .event-ring { animation: none; opacity: 0.35; }
+        }
+
+        #event-banner {
+            display: none;
+            margin-bottom: 8px;
+            border-radius: 16px;
+            padding: 8px 10px 10px;
+            background: rgba(159, 18, 57, 0.94);
+            color: #fff;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+        }
+        #event-banner.event-banner-on { display: block; }
+        .event-banner-head {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 800;
+            margin-bottom: 6px;
+        }
+        .event-banner-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: #fda4af;
+            animation: event-dot 1.4s ease-in-out infinite;
+        }
+        @keyframes event-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+        @media (prefers-reduced-motion: reduce) { .event-banner-dot { animation: none; } }
+        #event-banner-list {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            padding-bottom: 2px;
+            scroll-snap-type: x proximity;
+            -webkit-overflow-scrolling: touch;
+        }
+        #event-banner-list::-webkit-scrollbar { display: none; }
+        .event-chip {
+            flex: 0 0 auto;
+            max-width: 82%;
+            min-width: 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            border-radius: 12px;
+            border: none;
+            cursor: pointer;
+            text-align: left;
+            font: inherit;
+            color: #fff;
+            background: rgba(255, 255, 255, 0.16);
+            scroll-snap-align: start;
+        }
+        .event-chip:hover, .event-chip:focus-visible { background: rgba(255, 255, 255, 0.28); outline: none; }
+        .event-chip-count {
+            flex-shrink: 0;
+            font-size: 11px;
+            font-weight: 800;
+            padding: 2px 7px;
+            border-radius: 9999px;
+            background: #fff;
+            color: #9f1239;
+            white-space: nowrap;
+        }
+        .event-chip-title {
+            min-width: 0;
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.3;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            word-break: break-word;
+        }
+        .event-chip-rise { font-size: 10px; font-weight: 800; color: #fde68a; white-space: nowrap; }
+        .portal-event-card { cursor: pointer; transition: box-shadow 0.15s, transform 0.15s; }
+        .portal-event-card:hover { box-shadow: 0 6px 18px rgba(0,0,0,0.12); transform: translateY(-1px); }
 
         /* おすすめニュースの流れる帯(地図の最上部)。地図を見ている間も
            「今おすすめの記事」が横に流れ続け、クリックでその場所へ飛んで記事を開く。 */
@@ -449,6 +575,11 @@
 
     <!-- ヘッダーUI -->
     <div class="overlay-ui w-[92%] max-w-2xl">
+        <!-- 大事件の帯(大事件が0件のときは出さない。中身はJSで作る) -->
+        <div id="event-banner" role="region" aria-label="いま世界が見ている出来事">
+            <div class="event-banner-head"><span class="event-banner-dot" aria-hidden="true"></span><span>いま世界が見ている</span></div>
+            <div id="event-banner-list"></div>
+        </div>
         <div id="header-card" class="bg-white/90 dark:bg-gray-800/90 backdrop-blur-md rounded-2xl shadow-lg p-4 flex flex-col gap-3 border border-gray-200 dark:border-gray-700">
             <div class="flex flex-col md:flex-row items-center justify-between gap-3">
                 <div class="flex items-center gap-3 w-full md:w-auto">
@@ -457,7 +588,7 @@
                     </div>
                     <div class="flex-1 min-w-0">
                         <h1 id="site-title" class="text-lg font-bold leading-tight text-gray-900 dark:text-gray-100">せかにゅ</h1>
-                        <p id="site-subtitle" class="text-xs text-gray-500 dark:text-gray-400">笑える・ほっこり・意外な世界のニュース</p>
+                        <p id="site-subtitle" class="text-xs text-gray-500 dark:text-gray-400">世界のいまと、遠い街のローカルニュース</p>
                         <p id="today-date" class="text-[11px] text-gray-400 dark:text-gray-500"></p>
                     </div>
                     <button id="theme-toggle" type="button" onclick="toggleTheme()"
@@ -503,7 +634,7 @@
             <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
                 <div>
                     <h2 class="text-xl font-extrabold text-gray-900 dark:text-gray-100">せかにゅ 総合</h2>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">笑える・ほっこり・動物・ちょっと意外。世界のゆるいニュースだけ集めました</p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400">世界で大きく報じられている出来事と、日本ではあまり報じられない各地のニュース</p>
                 </div>
                 <div class="flex items-center gap-2">
                     <button id="portal-theme-toggle" type="button" onclick="toggleTheme()"
@@ -533,6 +664,7 @@
                 <div id="portal-map-preview"></div>
                 <div id="portal-map-preview-label"><i class="ph ph-map-trifold text-base" aria-hidden="true"></i> 地図でさがす</div>
             </div>
+            <div id="portal-events" class="mb-5"></div>
             <div id="portal-tabs"></div>
             <div id="portal-regions"></div>
             <div id="portal-countries"></div>
@@ -540,7 +672,7 @@
             <div id="portal-list" class="space-y-3"></div>
             <div class="flex items-center justify-center gap-3 text-[10px] text-gray-400 dark:text-gray-500 mt-8 pb-2 flex-wrap">
                 <a href="info.html#terms" target="_blank" rel="noopener noreferrer" class="underline">利用規約・プライバシー</a>
-                <span title="このサイトの見出し・要約はAIが自動生成しています。誤訳や誤りを含む場合があります。大学生が個人で運営しています。">🤖 AIが自動生成 / 個人運営</span>
+                <span title="見出しの和訳と要約は自動で作っています。誤訳や誤りを含む場合があります。大学生が個人で運営しています。">和訳・要約は自動作成 / 個人運営</span>
             </div>
         </div>
     </div>
@@ -560,7 +692,7 @@
     <!-- 利用規約・広告についての足元リンク -->
     <div id="footer-links">
         <a href="info.html#terms" target="_blank" rel="noopener noreferrer">利用規約・プライバシー</a>
-        <span class="ai-disclaimer-note" title="このサイトの見出し・要約はAIが自動生成しています。誤訳や誤りを含む場合があります。大学生が個人で運営しています。">🤖 AIが自動生成 / 個人運営</span>
+        <span class="ai-disclaimer-note" title="見出しの和訳と要約は自動で作っています。誤訳や誤りを含む場合があります。大学生が個人で運営しています。">和訳・要約は自動作成 / 個人運営</span>
     </div>
 
     <!-- エリア内のニュースを見るボタン -->
@@ -595,10 +727,16 @@
         // ヘッダーに「応援する」リンクが自動で表示される(空文字なら非表示のまま)。
         const SUPPORT_URL = '';
 
-        // 「急上昇エリア」判定のしきい値(直近24時間以内に同じ地名でこの件数以上
-        // 集まったら急上昇表示にする)。ニュース件数が増えてきたら調整する。
-        const SPIKE_THRESHOLD = 4;
-        const SPIKE_WINDOW_MS = 24 * 60 * 60 * 1000;
+        // 帯に出す大事件の最大件数(地図上の円は全件出す)
+        const EVENT_BANNER_MAX = 5;
+
+        // ジャンルの並び順(凡例・総合画面のタブ)と絵文字。pipeline側の VALID_GENRES と同じ順。
+        const GENRE_ORDER = ['政治', '経済', '事件・事故', '災害・環境', 'テック・科学', 'スポーツ',
+                             '文化・エンタメ', '暮らし', 'ほっこり', '動物', '珍ニュース'];
+        const MOOD_EMOJI = {
+            '政治': '🏛️', '経済': '💹', '事件・事故': '🚨', '災害・環境': '🌪️', 'テック・科学': '🔬',
+            'スポーツ': '⚽', '文化・エンタメ': '🎭', '暮らし': '🏠', 'ほっこり': '🥰', '動物': '🐾', '珍ニュース': '🤪'
+        };
 
         // ------------------------------------------------------------------
         // フォールバック用サンプルデータ
@@ -626,7 +764,7 @@
                 location: { lat: 28.5383, lng: -81.3792, name: "オーランド" },
                 country: "アメリカ",
                 region: "北米",
-                category: "爆笑",
+                category: "珍ニュース",
                 score: 4,
                 title: "フロリダ男、ワニを「散歩」させようとして近所が大騒ぎに",
                 originalTitle: "フロリダ男、ワニを「散歩」させようとして近所が大騒ぎに",
@@ -656,14 +794,14 @@
                 location: { lat: 51.5074, lng: -0.1278, name: "ロンドン" },
                 country: "イギリス",
                 region: "西欧",
-                category: "コミカル",
+                category: "暮らし",
                 score: 3,
                 title: "郵便局に「配達員より先に猫が届いた」荷物が話題に",
                 originalTitle: "郵便局に「配達員より先に猫が届いた」荷物が話題に",
                 publishedAt: null,
                 sourceName: "",
                 url: "https://example.com/sample-4",
-                color: "#8b5cf6",
+                color: "#0891b2",
                 imageUrl: null
             },
             {
@@ -671,19 +809,20 @@
                 location: { lat: -33.9249, lng: 18.4241, name: "ケープタウン" },
                 country: "南アフリカ",
                 region: "アフリカ南部・東部",
-                category: "驚き",
+                category: "文化・エンタメ",
                 score: 5,
                 title: "ペンギンが水族館の入口で毎朝「開館待ち」をしていると判明",
                 originalTitle: "ペンギンが水族館の入口で毎朝「開館待ち」をしていると判明",
                 publishedAt: null,
                 sourceName: "",
                 url: "https://example.com/sample-5",
-                color: "#3b82f6",
+                color: "#9333ea",
                 imageUrl: null
             }
         ];
 
         let newsData = [];
+        let eventsData = []; // 大事件(news_data.jsonのevents)
 
         // --- セキュリティ用ヘルパー ---
         function escapeHtml(str) {
@@ -783,6 +922,10 @@
             maxZoom: 19
         }).addTo(map);
 
+        // 大事件の円は、ピン(markerPane=600)とそのクラスタより手前、ツールチップ(650)より奥に描く
+        map.createPane('eventPane');
+        map.getPane('eventPane').style.zIndex = 640;
+
         const sidebarPanel = document.getElementById('sidebar-panel');
         const sidebarContent = document.getElementById('sidebar-content');
         const areaNewsBtn = document.getElementById('area-news-btn');
@@ -837,27 +980,6 @@
             renderMap();
         };
 
-        // --- 急上昇エリア検知(大島てる方式): 直近24時間で同じ地名にピンが
-        //     集中しているエリアを検知して、地図上でハイライトする ---
-        function computeSpikyPlaces() {
-            const now = Date.now();
-            const counts = new Map();
-            newsData.forEach(n => {
-                if (n.isSponsored) return;
-                const tsStr = n.firstSeenAt || n.publishedAt;
-                if (tsStr) {
-                    const d = new Date(tsStr).getTime();
-                    if (!isNaN(d) && (now - d) > SPIKE_WINDOW_MS) return;
-                }
-                const key = n.location && n.location.name;
-                if (!key) return;
-                counts.set(key, (counts.get(key) || 0) + 1);
-            });
-            const spiky = new Set();
-            counts.forEach((c, key) => { if (c >= SPIKE_THRESHOLD) spiky.add(key); });
-            return spiky;
-        }
-
         function showStatus(message, isStale) {
             statusBanner.textContent = message;
             statusBanner.style.display = 'block';
@@ -905,11 +1027,17 @@
         }
 
         // 凡例をデータ中の実際のジャンルから動的に生成。クリックで表示/非表示を切替。
+        function genreRank(category) {
+            const i = GENRE_ORDER.indexOf(category);
+            return i === -1 ? GENRE_ORDER.length : i;
+        }
         function buildLegend() {
-            const seen = new Map();
+            const found = new Map();
             newsData.forEach(n => {
-                if (!seen.has(n.category)) seen.set(n.category, n.color);
+                if (!found.has(n.category)) found.set(n.category, n.color);
             });
+            // 決まった並び順(GENRE_ORDER)で。未知のジャンルは最後に
+            const seen = new Map(Array.from(found.entries()).sort((x, y) => genreRank(x[0]) - genreRank(y[0])));
             allCategoriesSet = new Set(seen.keys());
             if (!activeCategories) {
                 activeCategories = new Set(allCategoriesSet);
@@ -974,10 +1102,9 @@
             const reportMailto = `mailto:sekai.news.info@gmail.com` +
                 `?subject=${encodeURIComponent('せかにゅ 誤り報告: ' + (news.title || ''))}` +
                 `&body=${encodeURIComponent('記事ID: ' + news.id + '\n元記事URL: ' + (news.url || '') + '\n\n【誤りの内容】\n')}`;
-            const headlineOnlyNote = news.aiSummary
-                ? '見出しから推測したAI要約です(一般的な背景情報の補足を含む場合があります)。タイトルもAIによる日本語訳です。詳細は元記事でご確認ください。'
-                : 'タイトルはAIによる日本語訳です。誤訳や誤りが含まれる場合があります。詳細は元記事でご確認ください。';
-            const disclaimer = `<p class="text-[11px] text-purple-400 dark:text-purple-300/80 mt-2">※ ${headlineOnlyNote} <a href="${reportMailto}" class="underline">誤りを報告</a></p>`;
+            // 本文を読んで書いた要約は「要約」、本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する
+            const summaryKind = summaryKindOf(news.aiSummary, news.aiSummaryIsHeadlineOnly);
+            const disclaimer = `<p class="text-[11px] text-purple-400 dark:text-purple-300/80 mt-2">※ ${escapeHtml(summaryKind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>`;
 
             const relTime = formatRelativeTime(news.publishedAt);
             const timeHtml = relTime
@@ -994,10 +1121,8 @@
                 : '';
 
             const isSponsored = !!news.isSponsored;
-            const isSpiky = !isSponsored && computeSpikyPlaces().has(news.location.name);
             const badgesHtml = `
                 ${isSponsored ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">PR</span>` : ''}
-                ${isSpiky ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">🔥 急上昇</span>` : ''}
             `;
 
             const shareText = encodeURIComponent(news.title || '');
@@ -1040,7 +1165,7 @@
 
                 <div class="bg-purple-50 dark:bg-purple-950/40 p-4 rounded-xl border border-purple-100 dark:border-purple-900">
                     <h3 class="text-sm font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1.5 mb-2">
-                        <i class="ph-fill ph-sparkle" aria-hidden="true"></i> ${news.aiSummary ? 'AI要約' : 'AI翻訳タイトル'}
+                        <i class="ph-fill ph-text-align-left" aria-hidden="true"></i> ${escapeHtml(summaryKind.label)}
                     </h3>
                     <p class="text-sm text-gray-700 dark:text-gray-200 leading-relaxed font-medium">
                         ${news.aiSummary ? escapeHtml(news.aiSummary) : '詳しい内容は下の「元記事を読む」から情報源のサイトでご確認ください。'}
@@ -1118,7 +1243,6 @@
             if (items.length === 0) {
                 sidebarContent.innerHTML = `<div class="text-center text-gray-500 dark:text-gray-400 mt-10">このエリアにはニュースがありません</div>`;
             } else {
-                const spikyPlaces = computeSpikyPlaces();
                 const sorted = items.slice().sort(newsRank);
                 const shown = sorted.slice(0, LIST_PANEL_MAX_ITEMS);
                 let listHtml = `<h2 class="text-xl font-extrabold mb-4 flex items-center gap-2 text-gray-900 dark:text-gray-100"><i class="ph ph-map-pin" aria-hidden="true"></i> ${escapeHtml(title)}(${items.length}件)</h2>${extraHtml || ''}`;
@@ -1129,11 +1253,9 @@
                 shown.forEach(news => {
                     const relTime = formatRelativeTime(news.publishedAt);
                     const timeBadge = relTime ? `<span class="text-[11px] text-gray-400 dark:text-gray-500">・${escapeHtml(relTime)}</span>` : '';
-                    const isSponsored = !!news.isSponsored;
-                    const isSpiky = !isSponsored && spikyPlaces.has(news.location.name);
-                    const tag = isSponsored
+                    const tag = news.isSponsored
                         ? `<span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">PR</span>`
-                        : (isSpiky ? `<span class="text-[9px] font-bold text-red-600 dark:text-red-400">🔥急上昇</span>` : '');
+                        : '';
                     listHtml += `
                         <div class="bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl p-4 shadow-sm hover:shadow-md cursor-pointer transition-shadow" role="button" tabindex="0"
                              onclick="openSidebarFromList(${news.id})"
@@ -1229,8 +1351,7 @@
         map.on('moveend', updateVisibleNewsCount);
 
 
-        // 気分(ジャンル)ごとの絵文字
-        const MOOD_EMOJI = { '爆笑': '😂', 'ほっこり': '🥰', '動物': '🐾', 'コミカル': '🤪', '驚き': '😲' };
+        // ジャンルごとの絵文字(MOOD_EMOJIは冒頭の定数)
         function moodEmoji(category) {
             return MOOD_EMOJI[category] ? MOOD_EMOJI[category] + ' ' : '';
         }
@@ -1254,21 +1375,19 @@
             });
             clusterGroup.on('clusterclick', (e) => openClusterList(e.layer, e.latlng));
 
-            const spikyPlaces = computeSpikyPlaces();
             const markers = [];
 
             newsData.forEach(news => {
                 if (!matchesFilter(news)) return;
 
                 const isSponsored = !!news.isSponsored;
-                const isSpiky = !isSponsored && spikyPlaces.has(news.location.name);
 
                 const marker = L.circleMarker([news.location.lat, news.location.lng], {
                     radius: isSponsored ? 11 : 9,
                     fillColor: news.color,
                     fillOpacity: 0.95,
-                    color: isSpiky ? '#dc2626' : (isSponsored ? '#eab308' : '#ffffff'),
-                    weight: (isSpiky || isSponsored) ? 3 : 2,
+                    color: isSponsored ? '#eab308' : '#ffffff',
+                    weight: isSponsored ? 3 : 2,
                     bubblingMouseEvents: false, // ピンのクリックで地図のclickが走ってサイドバーが閉じるのを防ぐ
                     newsId: news.id
                 });
@@ -1285,7 +1404,6 @@
                         <span class="w-2 h-2 rounded-full" style="background-color: ${escapeHtml(news.color)}"></span>
                         <span class="text-[10px] text-gray-500">${moodEmoji(news.category)}${escapeHtml(news.category)}</span>
                         ${isSponsored ? '<span class="text-[9px] font-bold text-amber-600">PR</span>' : ''}
-                        ${isSpiky ? '<span class="text-[9px] font-bold text-red-600">🔥急上昇</span>' : ''}
                     </div>
                     <div class="text-xs">${escapeHtml(news.title)}</div>
                  `, {
@@ -1502,7 +1620,7 @@
                 bookmarkToggleBtn.querySelector('i').className = portalShowBookmarkedOnly ? 'ph-fill ph-bookmark-simple text-lg' : 'ph ph-bookmark-simple text-lg';
             }
 
-            const categories = Array.from(allCategoriesSet);
+            const categories = Array.from(allCategoriesSet).sort((x, y) => genreRank(x) - genreRank(y));
             tabsEl.innerHTML = ['<button type="button" class="portal-tab ' + (portalActiveCategory === null ? 'portal-tab-active' : '') + '" onclick="setPortalCategory(null)">総合</button>']
                 .concat(categories.map(cat => {
                     const isActive = portalActiveCategory === cat;
@@ -1561,7 +1679,6 @@
                 return;
             }
 
-            const spikyPlaces = computeSpikyPlaces();
             const nonSponsored = sorted.filter(n => !n.isSponsored);
             // 注目の3件は、おすすめ度の高いものを優先して選ぶ
             const featured = nonSponsored.slice().sort(newsRank).slice(0, 3);
@@ -1570,7 +1687,6 @@
 
             featuredEl.innerHTML = featured.map(news => {
                 const relTime = formatRelativeTime(news.publishedAt);
-                const isSpiky = spikyPlaces.has(news.location.name);
                 const safeImg = news.imageUrl ? safeHttpUrl(news.imageUrl, '') : '';
                 const imgHtml = safeImg
                     ? `<div class="h-32 rounded-lg overflow-hidden mb-2 bg-gray-200 dark:bg-gray-700"><img src="${escapeHtml(safeImg)}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.parentElement.style.display='none';"></div>`
@@ -1584,7 +1700,6 @@
                         <div class="flex items-center gap-1.5 mb-2 flex-wrap">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style="background-color: ${escapeHtml(news.color)}">${moodEmoji(news.category)}${escapeHtml(news.category)}</span>
                             <span class="text-[11px] text-gray-400 dark:text-gray-500">${escapeHtml(placeLabel)}${relTime ? '・' + escapeHtml(relTime) : ''}</span>
-                            ${isSpiky ? '<span class="text-[10px] font-bold text-red-600 dark:text-red-400">🔥急上昇</span>' : ''}
                         </div>
                         <h3 class="font-extrabold text-sm leading-snug text-gray-900 dark:text-gray-100 mb-1">${escapeHtml(news.title)}</h3>
                     </div>
@@ -1594,11 +1709,9 @@
             const visibleRest = rest.slice(0, portalListLimit);
             listEl.innerHTML = visibleRest.map(news => {
                 const relTime = formatRelativeTime(news.publishedAt);
-                const isSponsored = !!news.isSponsored;
-                const isSpiky = !isSponsored && spikyPlaces.has(news.location.name);
-                const tag = isSponsored
+                const tag = news.isSponsored
                     ? '<span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">PR</span>'
-                    : (isSpiky ? '<span class="text-[9px] font-bold text-red-600 dark:text-red-400">🔥急上昇</span>' : '');
+                    : '';
                 const safeImg = news.imageUrl ? safeHttpUrl(news.imageUrl, '') : '';
                 const thumbHtml = safeImg
                     ? `<div class="w-16 h-16 rounded-lg overflow-hidden shrink-0 bg-gray-200 dark:bg-gray-700"><img src="${escapeHtml(safeImg)}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.parentElement.style.display='none';"></div>`
@@ -1625,20 +1738,252 @@
                 : '');
         }
 
+        // ------------------------------------------------------------------
+        // 要約欄の種類。本文を読んで書いた要約(aiSummaryIsHeadlineOnly=false)は「要約」、
+        // 本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する。
+        // ------------------------------------------------------------------
+        function summaryKindOf(summary, headlineOnly) {
+            if (!summary) {
+                return { label: 'タイトルの和訳', note: 'タイトルは自動で和訳したものです。誤訳や誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
+            }
+            if (headlineOnly === false) {
+                return { label: '要約', note: '記事の本文をもとに書いた要約です。誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
+            }
+            return { label: '見出しからの推測', note: '本文を読めなかったため、見出しから推測した説明です(一般的な背景の補足を含む場合があります)。詳細は元記事でご確認ください。' };
+        }
+
+        // ------------------------------------------------------------------
+        // 大事件(世界の複数の国のトップニュースに同時に出ている出来事)
+        // 地図上の脈打つ円 / 画面上部の帯 / 詳細パネル / 総合画面の一覧
+        // ------------------------------------------------------------------
+        // news_data.json の events を、画面で安全に扱える形に整える(壊れたものは捨てる)
+        function normalizeEvent(e) {
+            if (!e || typeof e !== 'object' || !e.location || typeof e.location !== 'object') return null;
+            const lat = Number(e.location.lat);
+            const lng = Number(e.location.lng);
+            if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+            const id = String(e.id ?? '');
+            if (!id) return null;
+            const countries = Array.isArray(e.countries) ? e.countries.map(c => String(c)) : [];
+            const articles = Array.isArray(e.articles) ? e.articles
+                .filter(a => a && typeof a === 'object')
+                .map(a => ({
+                    title: String(a.title ?? a.originalTitle ?? ''),
+                    originalTitle: String(a.originalTitle ?? ''),
+                    url: String(a.url ?? ''),
+                    sourceName: String(a.sourceName ?? ''),
+                    country: String(a.country ?? '')
+                })) : [];
+            const placeName = String(e.location.name ?? '');
+            return {
+                id,
+                title: String(e.title ?? '') || placeName || '世界が注目している出来事',
+                summary: String(e.summary ?? ''),
+                summaryIsHeadlineOnly: e.summaryIsHeadlineOnly !== false,
+                location: { lat, lng, name: placeName },
+                countriesCount: Math.max(0, Math.round(Number(e.countriesCount) || countries.length)),
+                sourcesCount: Math.max(0, Math.round(Number(e.sourcesCount) || 0)),
+                countries,
+                tier: e.tier === 'major' ? 'major' : 'big',
+                rising: !!e.rising,
+                lastSeenAt: e.lastSeenAt ? String(e.lastSeenAt) : null,
+                articles
+            };
+        }
+
+        let eventLayer = null;
+
+        // 円の大きさ(px)。国数が多いほど大きい。スマホ(幅380px前後)でも画面を覆わない範囲に収める
+        function eventDiameter(ev) {
+            const max = ev.tier === 'major' ? 132 : 112;
+            return Math.round(Math.min(max, Math.max(56, 40 + ev.countriesCount * 4.5)));
+        }
+
+        function renderEvents() {
+            if (eventLayer) map.removeLayer(eventLayer);
+            eventLayer = L.layerGroup();
+            eventsData.forEach((ev, i) => {
+                const d = eventDiameter(ev);
+                const icon = L.divIcon({
+                    className: 'event-icon',
+                    iconSize: [d, d],
+                    iconAnchor: [d / 2, d / 2],
+                    html: `<div class="event-pulse ${ev.tier === 'major' ? 'event-major' : ''}" style="width:${d}px;height:${d}px">` +
+                          `<span class="event-ring"></span><span class="event-ring event-ring-2"></span>` +
+                          `<span class="event-core"><b>${Number(ev.countriesCount)}</b><small>カ国</small></span></div>`
+                });
+                // eventPane: ピン(markerPane)やそのクラスタより手前に描く
+                const marker = L.marker([ev.location.lat, ev.location.lng], { icon, pane: 'eventPane', keyboard: true, riseOnHover: true });
+                marker.on('add', () => {
+                    const el = marker.getElement();
+                    if (el) {
+                        el.setAttribute('role', 'button');
+                        el.setAttribute('aria-label', `${ev.title}(${ev.countriesCount}カ国が報道)`);
+                    }
+                });
+                marker.on('click', () => openEvent(i, false));
+                marker.bindTooltip(`
+                    <div class="text-[10px] font-bold text-rose-600">${ev.tier === 'major' ? '特大' : '大事件'}・${Number(ev.countriesCount)}カ国が報道</div>
+                    <div class="text-xs">${escapeHtml(ev.title)}</div>
+                `, { direction: 'top', offset: [0, -Math.round(d / 2)], className: 'rich-tooltip' });
+                eventLayer.addLayer(marker);
+            });
+            eventLayer.addTo(map);
+        }
+
+        // 画面上部の帯: 国数の多い順に最大EVENT_BANNER_MAX件。0件のときは帯ごと出さない
+        function buildEventBanner() {
+            const bannerEl = document.getElementById('event-banner');
+            const listEl = document.getElementById('event-banner-list');
+            if (!bannerEl || !listEl) return;
+            const top = eventsData
+                .map((ev, i) => ({ ev, i }))
+                .sort((a, b) => (b.ev.countriesCount - a.ev.countriesCount) || (Number(b.ev.rising) - Number(a.ev.rising)))
+                .slice(0, EVENT_BANNER_MAX);
+            if (top.length === 0) {
+                bannerEl.classList.remove('event-banner-on');
+                listEl.innerHTML = '';
+                return;
+            }
+            listEl.innerHTML = top.map(({ ev, i }) => `
+                <button type="button" class="event-chip" onclick="goToEvent(${i})">
+                    <span class="event-chip-count">${Number(ev.countriesCount)}カ国</span>
+                    <span class="event-chip-title">${escapeHtml(ev.title)}</span>
+                    ${ev.rising ? '<span class="event-chip-rise">急上昇</span>' : ''}
+                </button>`).join('');
+            bannerEl.classList.add('event-banner-on');
+        }
+
+        // 総合画面の「いま世界が見ている」一覧
+        function renderPortalEvents() {
+            const el = document.getElementById('portal-events');
+            if (!el) return;
+            if (eventsData.length === 0) { el.innerHTML = ''; return; }
+            const sorted = eventsData.map((ev, i) => ({ ev, i })).sort((a, b) => b.ev.countriesCount - a.ev.countriesCount);
+            el.innerHTML = `<h3 class="text-sm font-extrabold text-rose-700 dark:text-rose-300 mb-2 flex items-center gap-1.5"><span class="event-banner-dot" aria-hidden="true"></span>いま世界が見ている</h3>` +
+                `<div class="space-y-2">` + sorted.map(({ ev, i }) => `
+                <div class="portal-event-card bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900 rounded-xl p-3 flex items-center gap-3"
+                     role="button" tabindex="0" onclick="goToEvent(${i})"
+                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goToEvent(${i});}">
+                    <span class="shrink-0 text-[11px] font-extrabold px-2 py-1 rounded-full bg-rose-600 text-white">${Number(ev.countriesCount)}カ国</span>
+                    <div class="min-w-0 flex-1">
+                        <p class="font-bold text-sm leading-snug text-gray-900 dark:text-gray-100 break-words">${escapeHtml(ev.title)}</p>
+                        <p class="text-[11px] text-gray-500 dark:text-gray-400">${escapeHtml(ev.location.name)}・${Number(ev.sourcesCount)}媒体が報道${ev.rising ? '・急上昇' : ''}</p>
+                    </div>
+                </div>`).join('') + `</div>`;
+        }
+
+        // 大事件の詳細パネル(見出し・要約・「N カ国・M 媒体が報道」・国の一覧・関連記事)
+        function openEventSidebar(ev, side = 'right') {
+            lastFocusedElement = document.activeElement;
+            lastListState = null;
+            sidebarPanel.classList.remove('left-side', 'right-side');
+            sidebarPanel.classList.add(`${side}-side`);
+
+            const kind = summaryKindOf(ev.summary, ev.summaryIsHeadlineOnly);
+            const relTime = formatRelativeTime(ev.lastSeenAt);
+            const countriesHtml = ev.countries.map(c =>
+                `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">${escapeHtml(c)}</span>`
+            ).join('');
+            const articlesHtml = ev.articles.map(a => {
+                const url = safeHttpUrl(a.url, '');
+                if (!url) return '';
+                const meta = [a.sourceName, a.country].filter(Boolean).join(' ・ ');
+                return `<li>
+                    <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
+                       class="block bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl p-3 hover:shadow-md transition-shadow">
+                        <span class="block text-sm font-bold leading-snug text-gray-900 dark:text-gray-100 break-words">${escapeHtml(a.title)}</span>
+                        <span class="block text-[11px] text-gray-500 dark:text-gray-400 mt-1 break-words"><i class="ph ph-arrow-square-out" aria-hidden="true"></i> ${escapeHtml(meta)}</span>
+                    </a>
+                </li>`;
+            }).join('');
+            const idx = eventsData.indexOf(ev);
+            const reportMailto = `mailto:sekai.news.info@gmail.com` +
+                `?subject=${encodeURIComponent('せかにゅ 誤り報告(大事件): ' + ev.title)}` +
+                `&body=${encodeURIComponent('大事件ID: ' + ev.id + '\n\n【誤りの内容】\n')}`;
+
+            sidebarContent.innerHTML = `
+                <div>
+                    <div class="flex items-center gap-2 mb-3 flex-wrap">
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold text-white" style="background-color: ${ev.tier === 'major' ? '#be123c' : '#e11d48'}">${ev.tier === 'major' ? '特大' : '大事件'}</span>
+                        ${ev.rising ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">急上昇</span>' : ''}
+                        <span class="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1 min-w-0 break-words">
+                            <i class="ph-fill ph-map-pin" aria-hidden="true"></i> ${escapeHtml(ev.location.name)}
+                        </span>
+                        ${relTime ? `<span class="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1"><i class="ph ph-clock" aria-hidden="true"></i> ${escapeHtml(relTime)}に確認</span>` : ''}
+                    </div>
+                    <h2 class="text-2xl font-extrabold text-gray-900 dark:text-gray-100 leading-tight break-words">${escapeHtml(ev.title)}</h2>
+                    <p class="mt-3 text-base font-extrabold text-rose-600 dark:text-rose-400">${Number(ev.countriesCount)}カ国・${Number(ev.sourcesCount)}媒体が報道</p>
+                </div>
+
+                <div class="bg-rose-50 dark:bg-rose-950/40 p-4 rounded-xl border border-rose-100 dark:border-rose-900">
+                    <h3 class="text-sm font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 mb-2">
+                        <i class="ph-fill ph-text-align-left" aria-hidden="true"></i> ${escapeHtml(kind.label)}
+                    </h3>
+                    <p class="text-sm text-gray-700 dark:text-gray-200 leading-relaxed font-medium break-words">
+                        ${ev.summary ? escapeHtml(ev.summary) : '要約はまだありません。下の関連記事からご確認ください。'}
+                    </p>
+                    <p class="text-[11px] text-rose-400 dark:text-rose-300/80 mt-2">※ ${escapeHtml(kind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>
+                </div>
+
+                ${countriesHtml ? `<div>
+                    <h3 class="text-sm font-bold text-gray-700 dark:text-gray-200 mb-2">報じている国</h3>
+                    <div class="flex flex-wrap gap-1.5">${countriesHtml}</div>
+                </div>` : ''}
+
+                ${articlesHtml ? `<div>
+                    <h3 class="text-sm font-bold text-gray-700 dark:text-gray-200 mb-2">関連記事</h3>
+                    <ul class="space-y-2">${articlesHtml}</ul>
+                </div>` : ''}
+
+                <div class="pt-2 mt-auto">
+                    <button type="button" onclick="copyEventLink(${idx}, this)" class="w-full flex items-center justify-center gap-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-2.5 px-4 rounded-xl transition-colors text-sm">
+                        <i class="ph ph-share-network text-lg" aria-hidden="true"></i> せかにゅでこの出来事をシェア
+                    </button>
+                </div>
+            `;
+
+            setTimeout(() => {
+                sidebarPanel.classList.add('sidebar-visible');
+                const closeBtn = sidebarPanel.querySelector('.close-button');
+                if (closeBtn) closeBtn.focus();
+            }, 10);
+        }
+
+        window.copyEventLink = function (idx, btnEl) {
+            const ev = eventsData[idx];
+            if (!ev) return;
+            copyNewsLink(`${location.origin}${location.pathname}#event=${encodeURIComponent(ev.id)}`, btnEl);
+        };
+
+        // 大事件を開く。fly=true なら、その場所へ地図を移動してから開く(帯・総合画面から)
+        function openEvent(i, fly) {
+            const ev = eventsData[i];
+            if (!ev) return;
+            if (fly) {
+                closePortal();
+                map.flyTo([ev.location.lat, ev.location.lng], Math.min(Math.max(map.getZoom(), 5), 7), { duration: 0.8 });
+            }
+            openEventSidebar(ev, 'right');
+        }
+        window.goToEvent = function (i) { openEvent(i, true); };
+
         function normalizeNewsPayload(data) {
-            // 旧形式(配列そのもの)/新形式({generated_at, next_update_at, count, items})の
-            // 両方を許容する
+            // 旧形式(配列そのもの)/新形式({generated_at, next_update_at, count, items, events})の
+            // 両方を許容する。eventsが無い・壊れている場合は大事件なし(帯も出さない)として扱う。
             if (Array.isArray(data)) {
-                return { items: data, generated_at: null, next_update_at: null };
+                return { items: data, events: [], generated_at: null, next_update_at: null };
             }
             if (data && Array.isArray(data.items)) {
+                const events = Array.isArray(data.events) ? data.events.map(normalizeEvent).filter(Boolean) : [];
                 return {
                     items: data.items,
+                    events,
                     generated_at: data.generated_at || null,
                     next_update_at: data.next_update_at || null,
                 };
             }
-            return { items: [], generated_at: null, next_update_at: null };
+            return { items: [], events: [], generated_at: null, next_update_at: null };
         }
 
         // news_data.json を読み込む。失敗したらサンプルデータで表示する。
@@ -1648,6 +1993,18 @@
         // 2026-07-09: SNSや検索経由でURLに#news=<id>が付いた状態で開かれた場合、
         // その記事の場所へ地図を移動し、サイドバーを自動で開く(個別記事への固有リンク対応)。
         function openNewsFromUrlHash() {
+            const evMatch = location.hash.match(/^#event=(.+)$/);
+            if (evMatch) {
+                let evId = '';
+                try { evId = decodeURIComponent(evMatch[1]); } catch (e) { return; }
+                const i = eventsData.findIndex(e => e.id === evId);
+                if (i >= 0) {
+                    closePortal();
+                    map.setView([eventsData[i].location.lat, eventsData[i].location.lng], 5);
+                    openEventSidebar(eventsData[i], 'right');
+                }
+                return;
+            }
             const match = location.hash.match(/^#news=(.+)$/);
             if (!match) return;
             const id = decodeURIComponent(match[1]);
@@ -1669,12 +2026,14 @@
                 const normalized = normalizeNewsPayload(raw);
                 if (normalized.items.length === 0) throw new Error('news_data.json が空でした');
                 newsData = normalized.items;
+                eventsData = normalized.events;
                 generatedAt = normalized.generated_at;
                 nextUpdateAt = normalized.next_update_at;
                 loadedReal = true;
             } catch (e) {
                 console.warn('news_data.json 読み込み失敗。サンプルデータで表示します。', e);
                 newsData = sampleNewsData;
+                eventsData = [];
                 showStatus('news_data.json を読み込めなかったため、サンプルデータを表示中です。pipeline.py を実行し、ローカルサーバー経由で開いてください。');
             }
 
@@ -1689,6 +2048,9 @@
             }
 
             renderMap();
+            renderEvents();
+            buildEventBanner();
+            renderPortalEvents();
             renderPortal();
             buildTicker();
             ensurePortalPreviewMap();
