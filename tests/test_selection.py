@@ -121,13 +121,13 @@ def test_triage_budget_top_first_five_per_country_and_balanced_locals(monkeypatc
     picked = select_triage_candidates(arts, max_total=100)
     assert len(picked) == 100
     tops = [a for a in picked if a["_source_type"] == "top"]
-    assert len(tops) == 60                                                         # 100 * 0.6
+    assert len(tops) == int(100 * pipeline.TRIAGE_TOP_SHARE) == 50                 # 100 * 0.5
     assert all(a["_rank"] < 5 for a in tops)
-    assert len({a["_country_label"] for a in tops}) == 60                          # 60カ国から均等に1件ずつ
+    assert len({a["_country_label"] for a in tops}) == 50                          # 60カ国のうち50カ国から均等に1件ずつ
     locals_ = [a for a in picked if a["_source_type"] != "top"]
     assert sum(1 for a in locals_ if a["_country_label"] == "ケニア") == 10        # 少ない国も均等枠で全部残る
     # 全体の上限
-    assert len(select_triage_candidates(arts)) <= pipeline.MAX_TRIAGE_PER_RUN
+    assert len(select_triage_candidates(arts)) <= pipeline.MAX_TRIAGE_PER_RUN == 250
 
 
 def test_triage_leftover_goes_to_other_group_when_one_is_short():

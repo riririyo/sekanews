@@ -104,7 +104,7 @@ class StubAI:
     def __init__(self, fail_body=False, fail_headline=False):
         self.fail_body, self.fail_headline, self.calls = fail_body, fail_headline, []
 
-    def chat_json(self, system, user, temperature=0.3, validator=None):
+    def chat_json(self, system, user, temperature=0.3, validator=None, **kw):
         if "本文:" in user:
             self.calls.append(("body", user))
             if self.fail_body:

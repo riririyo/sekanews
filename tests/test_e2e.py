@@ -62,7 +62,7 @@ def build_world(seed=0, run=1):
     w.add("local", "ナイロビ", "ケニア", f"Nairobi bakery capybara bread goes viral r{run}", CAPY, "ケニア", "Nairobi, Kenya", "ほっこり", 5)
     w.add("local", "クウェート", "クウェート", f"Kuwait tanker seized report r{run}", "Iran seizes tanker Strait of Hormuz", "イラン", "Kuwait City", "政治", 5)
     for i in range(25):
-        w.add("local", f"札幌{i % 4}", "日本", f"札幌の{WORDS[i % 20]}と{WORDS[(i * 7 + 3) % 20]}の話題{i}番 r{run}", f"sapporo local {i} r{run}", "日本",
+        w.add("local", f"札幌{i % 4}", "日本", f"札幌の{WORDS[i % 20]}と{WORDS[(i * 7 + 3) % 20]}の話題{i}番 " + "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(14)) + f" r{run}", f"sapporo local {i} r{run}", "日本",
               "Sapporo, Japan", "暮らし", 5, japan=True, hl="ja", region="日本")
     for c in ["ブラジル", "チリ", "ケニア", "ガーナ", "ペルー", "ボリビア", "ネパール", "ポーランド", "ギリシャ", "タイ"]:
         for j in range(3):
@@ -86,10 +86,16 @@ class FakeClient:
     def provider_names(self):
         return ["fake"]
 
+    def _unique(self):
+        """似たタイトルとして重複除去されないよう、毎回ちがうひらがなの並びを作る。"""
+        self.n_unique = getattr(self, "n_unique", 0) + 1
+        rnd = random.Random(self.n_unique)
+        return "".join(chr(0x3041 + rnd.randrange(80)) for _ in range(10))
+
     def log_usage(self):
         print("  [AI-USAGE] fake")
 
-    def chat_json(self, system, user, temperature=0.3, validator=None):
+    def chat_json(self, system, user, temperature=0.3, validator=None, **kw):
         if "event_key" in system:
             self.calls["triage"] += 1
             results = []
@@ -107,7 +113,8 @@ class FakeClient:
         else:
             self.calls["headline"] += 1
             n = len([ln for ln in user.split("\n") if re.match(r"\d+\. ", ln)])
-            out = {"results": [{"index": i, "title_ja": f"見出し和訳{i}", "summary_ja": "見出しからの説明です。"} for i in range(n)]}
+            out = {"results": [{"index": i, "title_ja": "見出し和訳" + self._unique(), "summary_ja": "見出しからの説明です。"}
+                               for i in range(n)]}
         assert validator is None or validator(out)
         return out
 

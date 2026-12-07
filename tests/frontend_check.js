@@ -151,6 +151,32 @@ test('ピンの詳細: 本文ベースは「要約」、見出しのみは「見
   assert.ok(!/AIが/.test(html.replace(/\/\/.*$/gm, '')), '画面の文言に「AIが〜」を使わない');
 });
 
+test('要約が無いとき: 日本語タイトルなら「タイトルの和訳」、原文(英語など)のままなら「原文の見出し」', async () => {
+  const p = JSON.parse(JSON.stringify(sample));
+  const base = p.events[0];
+  p.events = [
+    { ...base, id: 'evt-ja', title: 'タンカーが拿捕された', summary: '' },
+    { ...base, id: 'evt-en', title: "What Eisenkot's Government Must Do", summary: '' },
+  ];
+  const nopin = p.items[0];
+  p.items = [
+    { ...nopin, id: 9001, title: '橋が開通', aiSummary: '' },
+    { ...nopin, id: 9002, title: 'Alcalde inaugura puente nuevo', aiSummary: '' },
+  ];
+  const h = await load(p);
+  const labelOf = () => h.getEl('sidebar-content').innerHTML;
+  h.ev('openEvent(eventsData.findIndex(e => e.id === "evt-ja"), false)');
+  assert.ok(/タイトルの和訳\s*<\/h3>/.test(labelOf()));
+  h.ev('openEvent(eventsData.findIndex(e => e.id === "evt-en"), false)');
+  let side = labelOf();
+  assert.ok(/原文の見出し\s*<\/h3>/.test(side) && !side.includes('タイトルの和訳') && side.includes('要約はまだありません'));
+  h.ev('openSidebar(newsData.find(n => n.id === 9001))');
+  assert.ok(/タイトルの和訳\s*<\/h3>/.test(labelOf()));
+  h.ev('openSidebar(newsData.find(n => n.id === 9002))');
+  side = labelOf();
+  assert.ok(/原文の見出し\s*<\/h3>/.test(side) && !side.includes('タイトルの和訳'));
+});
+
 test('凡例は新ジャンル(11種)の決まった順。旧ジャンルや急上昇の表記は無い', async () => {
   const h = await load(sample);
   const legend = h.getEl('legend-container').innerHTML;

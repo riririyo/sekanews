@@ -30,6 +30,8 @@ from config import (
     EVENT_MAX_RELATED_ARTICLES,
     EVENT_TTL_HOURS,
 )
+from config import COUNTRY_ALIASES
+from jatext import needs_japanese_title
 
 # 出来事の同一判定に意味を持たない語(冠詞・前置詞など)
 _STOPWORDS = {
@@ -88,6 +90,79 @@ def matches_any_key(key, token_sets, threshold=None):
     if len(tokens) < 2:
         return False
     return any(keys_match(tokens, ts, threshold) for ts in token_sets)
+
+
+# ---------------------------------------------------------------------------
+# 固有名詞(人名・組織名・地名)による「ゆるい」同一判定
+# ---------------------------------------------------------------------------
+# event_keyの単語の重なり(Jaccard)だけだと、同じ出来事でも言語・訳し方でkeyが割れて、
+# 別言語の同じ記事がローカル枠に漏れる(2026-12-07: イスラエルの連立政権の記事がトルコ語で漏れた)。
+# そこで大事件のまとまりごとに「固有名詞らしい単語」を集め、ローカル候補の見出し・event_keyに
+# 同じ固有名詞が出てきたら同じ出来事とみなして外す。
+_GENERIC_CAPS = {
+    "news", "breaking", "video", "live", "update", "report", "reports", "says", "said", "first", "after",
+    "president", "prime", "minister", "government", "court", "police", "state", "states", "city", "national",
+    "world", "south", "north", "east", "west", "central", "united", "republic", "kingdom", "new", "former",
+    "will", "what", "must", "this", "that", "with", "from", "over", "amid", "tanker", "attack", "deal",
+}
+_DEMONYMS = {
+    "french", "british", "american", "dutch", "swiss", "irish", "greek", "polish", "spanish", "turkish", "danish",
+    "finnish", "swedish", "scottish", "welsh", "english", "arab", "arabic", "european", "african", "asian",
+    "korean", "chinese", "japanese", "russian", "ukrainian", "israeli", "iranian", "iraqi", "indian", "german",
+    "italian", "brazilian", "mexican", "canadian", "australian", "egyptian", "saudi", "syrian", "lebanese",
+}
+_COUNTRY_WORDS = {w for k in COUNTRY_ALIASES for w in re.findall(r"[a-zü]+", k)} - {"united", "states", "of", "new"}
+
+
+def _fold_word(word):
+    """アクセント記号を除き、小文字化・所有格('s)除去した比較用の語。"""
+    w = unicodedata.normalize("NFKD", word)
+    w = "".join(ch for ch in w if not unicodedata.combining(ch)).casefold()
+    return re.sub(r"['’]s$", "", w)
+
+
+def _is_country_word(w):
+    if w in _COUNTRY_WORDS or w in _DEMONYMS:
+        return True
+    return any(len(c) >= 5 and w.startswith(c[:5]) and len(w) <= len(c) + 3 for c in _COUNTRY_WORDS)
+
+
+def _latin_words(text):
+    return re.findall(r"[^\W\d_][\w'’\-]*", unicodedata.normalize("NFKC", text or ""))
+
+
+def extract_entities(keys):
+    """event_key(英語の短い出来事名)の一覧から、固有名詞らしい単語(比較用に小文字化した集合)を取り出す。
+    ・文中(2語目以降)で大文字始まりの語、または、先頭でも2件以上のkeyで大文字始まりの語
+    ・4文字以上。国名・国の形容詞(Israeli等)・ありふれた語は除く(国名だけで同じ出来事とはみなせないため)"""
+    mid, initial_count = set(), Counter()
+    for key in keys:
+        seen = set()
+        for i, w in enumerate(_latin_words(key)):
+            if not w[0].isupper():
+                continue
+            f = _fold_word(w)
+            if len(f) < 4 or f in _GENERIC_CAPS or f in _STOPWORDS or _is_country_word(f):
+                continue
+            if i > 0:
+                mid.add(f)
+            seen.add(f)
+        for f in seen:
+            initial_count[f] += 1
+    return frozenset(mid | {f for f, c in initial_count.items() if c >= 2})
+
+
+def text_words(*texts):
+    """見出し・event_keyに出てくるラテン文字の単語(比較用に小文字化・アクセント除去した集合)。"""
+    out = set()
+    for t in texts:
+        out.update(_fold_word(w) for w in _latin_words(t))
+    return out
+
+
+def shares_entity(entities, *texts):
+    """texts(見出しやevent_key)に、entities(extract_entitiesの結果)の固有名詞が1つでも出てくるか。"""
+    return bool(entities) and bool(entities & text_words(*texts))
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +275,7 @@ def describe_cluster(cluster):
         "candidates": candidates[:3],
         "related": related,
         "member_urls": {a.get("url") for a in members if a.get("url")},
+        "entities": extract_entities([a.get("ai_event_key", "") for a in members]),
     }
 
 
@@ -266,7 +342,10 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
             "articles": d["related"],
             "_place": d["place"],
             "_candidates": d["candidates"],
-            "_needs_summary": not (matched and matched.get("summary") and matched.get("title")),
+            # 固有名詞による同一判定用(ローカル枠からの除外に使う)。前回までの分も引き継ぐ。
+            "keyEntities": sorted(set(d.get("entities") or ()) | set((matched or {}).get("keyEntities") or ())),
+            # 前回の分が未翻訳(原題のまま)・要約なしなら、凍結せずに作り直す
+            "_needs_summary": event_needs_repair(matched) if matched else True,
             "_needs_location": not (matched and isinstance(matched.get("location"), dict)),
         }
         if matched:
@@ -289,6 +368,13 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
     events.sort(key=lambda e: (not e.get("rising"), -int(e.get("countriesCount") or 0),
                                -int(e.get("sourcesCount") or 0)))
     return events[:EVENT_MAX_DISPLAY]
+
+
+def event_needs_repair(ev):
+    """大事件のタイトルが日本語になっていない、または要約が空ならTrue(AIが使えなかった回の取りこぼし)。"""
+    if not isinstance(ev, dict):
+        return True
+    return needs_japanese_title(ev.get("title")) or not (ev.get("summary") or "").strip()
 
 
 def public_event(ev):

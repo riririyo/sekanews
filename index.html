@@ -1103,7 +1103,7 @@
                 `?subject=${encodeURIComponent('せかにゅ 誤り報告: ' + (news.title || ''))}` +
                 `&body=${encodeURIComponent('記事ID: ' + news.id + '\n元記事URL: ' + (news.url || '') + '\n\n【誤りの内容】\n')}`;
             // 本文を読んで書いた要約は「要約」、本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する
-            const summaryKind = summaryKindOf(news.aiSummary, news.aiSummaryIsHeadlineOnly);
+            const summaryKind = summaryKindOf(news.aiSummary, news.aiSummaryIsHeadlineOnly, news.title);
             const disclaimer = `<p class="text-[11px] text-purple-400 dark:text-purple-300/80 mt-2">※ ${escapeHtml(summaryKind.note)} <a href="${reportMailto}" class="underline">誤りを報告</a></p>`;
 
             const relTime = formatRelativeTime(news.publishedAt);
@@ -1742,8 +1742,16 @@
         // 要約欄の種類。本文を読んで書いた要約(aiSummaryIsHeadlineOnly=false)は「要約」、
         // 本文が取れず見出しだけから書いたものは「見出しからの推測」と明示する。
         // ------------------------------------------------------------------
-        function summaryKindOf(summary, headlineOnly) {
+        // タイトルが日本語(かな・漢字を含む)か。原題のまま公開された記事で「和訳」と表示しないために使う。
+        function isJapaneseText(text) {
+            return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]/.test(String(text || ''));
+        }
+
+        function summaryKindOf(summary, headlineOnly, title) {
             if (!summary) {
+                if (!isJapaneseText(title)) {
+                    return { label: '原文の見出し', note: 'タイトルはまだ日本語になっていません。詳細は元記事でご確認ください。' };
+                }
                 return { label: 'タイトルの和訳', note: 'タイトルは自動で和訳したものです。誤訳や誤りが含まれる場合があります。詳細は元記事でご確認ください。' };
             }
             if (headlineOnly === false) {
@@ -1880,7 +1888,7 @@
             sidebarPanel.classList.remove('left-side', 'right-side');
             sidebarPanel.classList.add(`${side}-side`);
 
-            const kind = summaryKindOf(ev.summary, ev.summaryIsHeadlineOnly);
+            const kind = summaryKindOf(ev.summary, ev.summaryIsHeadlineOnly, ev.title);
             const relTime = formatRelativeTime(ev.lastSeenAt);
             const countriesHtml = ev.countries.map(c =>
                 `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">${escapeHtml(c)}</span>`

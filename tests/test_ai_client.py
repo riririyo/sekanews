@@ -50,9 +50,33 @@ class FakePost:
 
 def make(script, env, **kw):
     sleeps = []
+    kw.setdefault("jitter", lambda: 0.0)
     client = AIClient(providers=PROVIDERS, http_post=FakePost(script), sleep=sleeps.append, environ=env,
                       max_retries=2, give_up_sec=90, **kw)
     return client, sleeps
+
+
+class Clock:
+    """sleepすると進む疑似時計(ペーシングのテスト用)。"""
+
+    def __init__(self):
+        self.t = 1000.0
+        self.sleeps = []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.t += s
+
+
+def make_paced(script, env, tpm=1000, **kw):
+    clock = Clock()
+    providers = [dict(PROVIDERS[0], tpm={"groq-big": tpm, "groq-small": tpm})] + PROVIDERS[1:]
+    client = AIClient(providers=providers, http_post=FakePost(script), sleep=clock.sleep, clock=clock, environ=env,
+                      max_retries=2, give_up_sec=90, jitter=lambda: 0.0, **kw)
+    return client, clock
 
 
 OK = json.dumps({"results": [{"index": 0}]})
@@ -196,3 +220,207 @@ def test_extract_json(text, expected):
 def test_extract_json_rejects(bad):
     with pytest.raises(ValueError):
         extract_json(bad)
+
+
+# ---------------------------------------------------------------------------
+# 429の扱い(2026-12-07の本番で、Retry-After=13秒の毎分の上限を「使い切り」と誤判定した件)
+# ---------------------------------------------------------------------------
+GROQ_TPM_BODY = (
+    '{"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_x` service tier '
+    '`on_demand` on tokens per minute (TPM): Limit 8000, Used 6500, Requested 3000. Please try again in 13s. '
+    'Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing","type":"tokens",'
+    '"code":"rate_limit_exceeded"}}'
+)
+
+
+def test_groq_per_minute_429_with_billing_link_waits_and_retries_same_model():
+    script = {"groq.example": [FakeResp(429, headers={"Retry-After": "13"}, text=GROQ_TPM_BODY), FakeResp(200, OK)]}
+    client, sleeps = make(script, {"T_GROQ_KEY": SECRET})
+    assert client.chat_json("s", "u")
+    assert [c["model"] for c in client._post.calls] == ["groq-big", "groq-big"]
+    assert sleeps == [13.0] and not client._exhausted
+
+
+def test_429_without_retry_after_header_reads_try_again_in_from_body():
+    body = GROQ_TPM_BODY.replace("13s", "7m12.5s").replace("Please try again in 7m12.5s", "Please try again in 2.5s")
+    script = {"groq.example": [FakeResp(429, text=body), FakeResp(200, OK)]}
+    client, sleeps = make(script, {"T_GROQ_KEY": SECRET})
+    client.chat_json("s", "u")
+    assert sleeps == [2.5] and not client._exhausted
+
+
+def test_429_wait_gets_jitter():
+    script = {"groq.example": [FakeResp(429, headers={"Retry-After": "7"}, text="slow"), FakeResp(200, OK)]}
+    client, sleeps = make(script, {"T_GROQ_KEY": SECRET}, )
+    client._jitter = lambda: 0.4
+    client.chat_json("s", "u")
+    assert sleeps == [7.4]
+
+
+def test_429_retries_are_bounded_then_next_model_without_exhausting():
+    script = {"groq.example": [FakeResp(429, headers={"Retry-After": "2"}, text="slow")]}  # ずっと429
+    client, sleeps = make(script, {"T_GROQ_KEY": SECRET, "T_GEMINI_KEY": "k2"})
+    script["gemini.example"] = [FakeResp(200, OK)]
+    assert client.chat_json("s", "u")
+    models = [c["model"] for c in client._post.calls]
+    assert models.count("groq-big") == client.max_rate_waits + 1          # 待った回数に上限がある
+    assert models[-1] == "gem-1"                                         # 諦めて次へ
+    assert len(sleeps) >= client.max_rate_waits
+    assert not client._exhausted                                          # 短い429では使い切り扱いにしない
+
+
+def test_daily_limit_body_exhausts_even_with_billing_link_present():
+    body = GROQ_TPM_BODY.replace("tokens per minute (TPM)", "tokens per day (TPD)")
+    script = {"groq.example": [FakeResp(429, headers={"Retry-After": "13"}, text=body), FakeResp(200, OK)]}
+    client, sleeps = make(script, {"T_GROQ_KEY": SECRET})
+    client.chat_json("s", "u")
+    assert ("groq", "groq-big") in client._exhausted and sleeps == []
+    assert [c["model"] for c in client._post.calls] == ["groq-big", "groq-small"]
+
+
+def test_retry_after_just_over_threshold_exhausts_and_just_under_waits():
+    for ra, exhausted in (("91", True), ("90", False)):
+        script = {"groq.example": [FakeResp(429, headers={"Retry-After": ra}, text="slow"), FakeResp(200, OK)]}
+        client, _ = make(script, {"T_GROQ_KEY": SECRET})
+        client.chat_json("s", "u")
+        assert (("groq", "groq-big") in client._exhausted) is exhausted
+
+
+def test_model_decommissioned_400_exhausts_model():
+    script = {"groq.example": [FakeResp(400, text='{"error":{"code":"model_decommissioned","message":"model has been decommissioned"}}'),
+                               FakeResp(200, OK)]}
+    client, _ = make(script, {"T_GROQ_KEY": SECRET})
+    client.chat_json("s", "u")
+    assert ("groq", "groq-big") in client._exhausted
+
+
+@pytest.mark.parametrize("text,expected", [("13", 13.0), ("7.66s", 7.66), ("2m59.56s", 179.56), ("250ms", 0.25),
+                                           ("1h2m", 3720.0), ("", None), ("abc", None), (None, None)])
+def test_parse_duration(text, expected):
+    got = ai_client.parse_duration(text)
+    assert got == pytest.approx(expected) if expected is not None else got is None
+
+
+# ---------------------------------------------------------------------------
+# 送る前のペーシング(毎分トークン数)・直列実行
+# ---------------------------------------------------------------------------
+USAGE600 = {"prompt_tokens": 400, "completion_tokens": 200, "total_tokens": 600}
+
+
+def test_pacing_waits_before_a_request_that_would_exceed_tpm():
+    script = {"groq.example": [FakeResp(200, OK, usage=USAGE600)]}
+    client, clock = make_paced(script, {"T_GROQ_KEY": SECRET}, tpm=1000)   # 上限1000 * 0.85 = 850
+    client.chat_json("s", "u", est_output_tokens=500)                      # 1回目: すぐ送る(600トークン使用)
+    assert clock.sleeps == []
+    client.chat_json("s", "u", est_output_tokens=500)                      # 2回目: 600+500>850 なので1分の窓が空くまで待つ
+    assert len(clock.sleeps) == 1 and 55 <= clock.sleeps[0] <= 65
+    client.chat_json("s", "u", est_output_tokens=100)                      # 3回目: 窓に600だけなので待たずに送れる
+    assert len(clock.sleeps) == 1
+    assert len(client._post.calls) == 3 and not client._exhausted
+
+
+def test_pacing_uses_ratelimit_headers():
+    hdr = {"x-ratelimit-remaining-tokens": "100", "x-ratelimit-reset-tokens": "20s"}
+    script = {"groq.example": [FakeResp(200, OK, headers=hdr)]}
+    client, clock = make_paced(script, {"T_GROQ_KEY": SECRET}, tpm=None)   # tpm不明でもヘッダーだけで調整する
+    client.chat_json("s", "u", est_output_tokens=500)
+    assert clock.sleeps == []
+    client.chat_json("s", "u", est_output_tokens=500)                      # 残り100 < 必要500 → リセットの20秒を待つ
+    assert len(clock.sleeps) == 1 and 20 <= clock.sleeps[0] <= 21
+
+
+def test_requests_to_one_model_are_serial_even_with_threads():
+    import threading
+    import time as real_time
+    state = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    def post(url, headers=None, json=None, timeout=None):
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+        real_time.sleep(0.01)
+        with lock:
+            state["now"] -= 1
+        return FakeResp(200, OK)
+
+    client = AIClient(providers=PROVIDERS, http_post=post, sleep=lambda s: None, environ={"T_GROQ_KEY": SECRET},
+                      max_retries=1, jitter=lambda: 0.0)
+    threads = [threading.Thread(target=client.chat_json, args=("s", "u")) for _ in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert state["max"] == 1
+
+
+def test_total_tokens_counts_usage():
+    script = {"groq.example": [FakeResp(200, OK, usage=USAGE600)]}
+    client, _ = make(script, {"T_GROQ_KEY": SECRET})
+    client.chat_json("s", "u")
+    client.chat_json("s", "u")
+    assert client.total_tokens() == 1200
+
+
+# ---------------------------------------------------------------------------
+# 起動時のモデル確認(GET /models)
+# ---------------------------------------------------------------------------
+class ListResp:
+    def __init__(self, status=200, data=None):
+        self.status_code = status
+        self._data = data
+
+    def json(self):
+        if self._data is None:
+            raise ValueError("no json")
+        return self._data
+
+
+def make_listed(responses, env):
+    calls = []
+
+    def get(url, headers=None, timeout=None):
+        calls.append(url)
+        r = responses[url.split("/")[2]]
+        if isinstance(r, Exception):
+            raise r
+        return r
+    client = AIClient(providers=PROVIDERS, http_post=FakePost({"groq.example": [FakeResp(200, OK)]}), http_get=get,
+                      sleep=lambda s: None, environ=env, jitter=lambda: 0.0)
+    return client, calls
+
+
+def test_discover_models_drops_models_not_listed(capsys):
+    client, calls = make_listed({"groq.example": ListResp(200, {"data": [{"id": "groq-big"}, {"id": "other"}]}),
+                                 "gemini.example": ListResp(200, {"models": [{"name": "models/gem-1"}]})},
+                                {"T_GROQ_KEY": SECRET, "T_GEMINI_KEY": "k2"})
+    client.discover_models()
+    assert [(s["name"], s["model"]) for s in client.available_slots()] == [("groq", "groq-big"), ("gemini", "gem-1")]
+    assert calls == ["https://groq.example/v1/models", "https://gemini.example/v1/models"]
+    out = capsys.readouterr().out
+    assert "groq-small" in out and "載っていない" in out and SECRET not in out
+
+
+def test_discover_models_keeps_config_when_listing_fails():
+    client, _ = make_listed({"groq.example": RuntimeError("boom"), "gemini.example": ListResp(500)},
+                            {"T_GROQ_KEY": SECRET, "T_GEMINI_KEY": "k2"})
+    client.discover_models()
+    assert len(client.available_slots()) == 3
+    client2, _ = make_listed({"groq.example": ListResp(200, {"weird": 1})}, {"T_GROQ_KEY": SECRET})
+    client2.discover_models()
+    assert len(client2.available_slots()) == 2
+
+
+def test_discover_models_auth_error_exhausts_provider_and_all_missing_leaves_none():
+    client, _ = make_listed({"groq.example": ListResp(401)}, {"T_GROQ_KEY": SECRET})
+    client.discover_models()
+    assert client.available_slots() == []
+    client2, _ = make_listed({"groq.example": ListResp(200, {"data": [{"id": "something-else"}]})}, {"T_GROQ_KEY": SECRET})
+    client2.discover_models()
+    assert not client2.has_providers()
+
+
+def test_default_groq_models_do_not_include_retired_llama_and_all_have_tpm():
+    import config
+    groq = next(p for p in config.AI_PROVIDERS if p["name"] == "groq")
+    assert "llama-3.1-8b-instant" not in groq["models"]
+    assert groq["models"][:2] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert set(groq["models"]) <= set(groq["tpm"])

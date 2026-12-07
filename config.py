@@ -16,18 +16,37 @@ import os
 # 後から登録すれば自動で使われる(1社1アカウント。アカウントを増やして枠を増やす仕組みは作らない)。
 # 1つのモデルが1日の上限・廃止(404)・認証エラー(401)になったら、その実行中は
 # 「使い切り」扱いにして次のモデル/プロバイダへ回す(ai_client.py)。
-# 注意: モデル名は各社で変わる(2026-08にGroqが llama-3.3-70b-versatile を廃止して404になった前例あり)。
+# 注意: モデル名は各社で変わる(2026-08にGroqが llama-3.3-70b-versatile を、2026-12に llama-3.1-8b-instant を
+#       廃止して404になった前例あり)。実行の最初に各社の /models で一覧を取り、載っていないモデルは
+#       自動で外す(ai_client.AIClient.discover_models)ので、名前が古くなっても実行は止まらない。
 #       各社のコンソール(Groq: console.groq.com / Gemini: aistudio.google.com / OpenRouter: openrouter.ai/models)
 #       で最新のモデル名と無料枠を確認して書き換えること。
 # model_options: モデル名の先頭一致で、リクエストにそのまま足す追加パラメータ。
 #   gpt-ossは考える(reasoning)分も出力トークンに数えられるので、軽くして節約する。
+# tpm: モデルごとの「1分あたりトークン数」の上限(Groq無料枠の公表値。2026-12時点の目安で要確認)。
+#   ai_client はこの値の AI_TPM_SAFETY 倍を超えないよう、送る前に待つ(429を出させない)。載っていない
+#   モデルは、レスポンスヘッダー x-ratelimit-remaining-tokens / x-ratelimit-reset-tokens だけで調整する。
+#   Groqの無料枠は「モデルごと」に別枠なので、gpt-oss-120b(1日約20万トークン)が尽きたら次のモデル…と
+#   回すことで1日の合計を増やせる。後ろ2つ(llama-4-scout 1日約50万・kimi-k2 約30万トークン)は
+#   1日の枠が大きいので予備として足してある(名前が違っていても /models の確認で外れるだけで害は無い)。
 AI_PROVIDERS = [
     {
         "name": "groq",
         "base_url": "https://api.groq.com/openai/v1",
         "key_env": "GROQ_API_KEY",
-        "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"],
+        "models": [
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "moonshotai/kimi-k2-instruct-0905",
+        ],
         "model_options": {"openai/gpt-oss": {"reasoning_effort": "low"}},
+        "tpm": {
+            "openai/gpt-oss-120b": 8000,
+            "openai/gpt-oss-20b": 8000,
+            "meta-llama/llama-4-scout-17b-16e-instruct": 30000,
+            "moonshotai/kimi-k2-instruct-0905": 10000,
+        },
     },
     {
         "name": "gemini",
@@ -46,29 +65,58 @@ AI_PROVIDERS = [
 # AI呼び出し1回の失敗(通信エラー・5xx・壊れたJSONなど)ごとのリトライ回数(モデルごと)
 AI_MAX_RETRIES = 3
 
-# 429(レート制限)のRetry-Afterがこの秒数を超える、または応答に「1日の上限」を示す
-# 文言がある場合は、このモデルはこの実行中は回復しないとみなして即座に次のモデルへ回す。
-# 2026-07-07: 本番でRetry-Afterが816秒なのに60秒だけ待って再試行を繰り返し、
-# 1バッチで6分を無駄にした前例がある。短い混雑(数十秒)なら待って再試行する。
+# 429(レート制限)のRetry-Afterがこの秒数以下(または無い)なら「1分あたりの上限」とみなし、
+# その秒数(+少しのゆらぎ)だけ待って同じモデルで再試行する。この秒数を超える、または応答に
+# 「1日の上限」(tokens per day / TPD / RPD など)を示す文言がある場合は、このモデルはこの実行中は
+# 回復しないとみなして使い切り扱いにし、次のモデルへ回す。
+# 2026-07-07: 本番でRetry-Afterが816秒なのに60秒だけ待って再試行を繰り返し、1バッチで6分を無駄にした前例。
+# 2026-12-07: 逆に、Retry-After=13秒の「毎分の上限」で即「使い切り」にして全モデルを失った前例
+#             (仕分け139/400件・要約ゼロ・タイトルが原題のまま公開された)。
 AI_RETRY_GIVE_UP_THRESHOLD_SEC = 90
+# 1回のリクエストで、429のために待って再試行する回数の上限(超えたらそのリクエストは次のモデルへ)
+AI_RATE_LIMIT_MAX_WAITS = 6
+# 429で待つときに足すゆらぎ(秒)の上限
+AI_RETRY_JITTER_MAX_SEC = 1.0
+
+# 送る前の待ち(ペーシング): 1分の上限(tpm)のうち使う割合と、送る前のトークン数の見積もり。
+AI_TPM_SAFETY = 0.85
+AI_CHARS_PER_TOKEN = 2.5           # 日本語・多言語の見出しが混ざるので、少し多めに見積もる
+AI_DEFAULT_OUTPUT_TOKENS = 1500    # 呼び出し側が出力の見積もりを渡さなかったときの値
+AI_MAX_PACING_WAIT_SEC = 65        # ペーシングで1回に待つ秒数の上限
+
+# 実行の最初に各社の GET {base_url}/models でモデル一覧を取り、載っていないモデルを外す。
+# 一覧が取れなかった(通信エラーなど)ときは、設定のモデルをそのまま使う。
+AI_VERIFY_MODELS = True
+AI_MODELS_LIST_TIMEOUT_SEC = 15
 
 # AI呼び出し1回のタイムアウト秒数
 AI_REQUEST_TIMEOUT_SEC = 60
 
-# AI呼び出しを同時に何件まで並列実行するか。無料枠のレート制限(毎分)に
-# 引っかかりにくいよう控えめな値にしてある。429が頻発するなら減らす。
-AI_MAX_WORKERS = 2
+# AI呼び出しは、無料枠の「毎分のトークン数」に引っかからないよう、1モデルにつき必ず1件ずつ
+# (直列)で行う。並列にはしない(pipeline.py も順番に呼ぶ)。
 
 # ---------------------------------------------------------------------------
 # ①-b 1回の実行(2時間ごと)で扱う件数 (2026-12 v2)
 # ---------------------------------------------------------------------------
 # 見出し仕分け(AI・軽量)にかける見出し数の上限と、1回のリクエストにまとめる件数。
-# 目安: 1日のAIトークン予算 70〜80万。仕分け約400件×12回 + 本文要約が収まる量。
-MAX_TRIAGE_PER_RUN = 400
+# 目安: 仕分け1回 約4千トークン × 8バッチ + 本文要約 約2.5千トークン × 十数件 = 1回 約6万トークン。
+# 2026-12-07: 400件→250件。仕分けでAI枠を使い切り、選ばれた記事の要約・和訳が回らなかった前例があるため、
+#             要約・和訳の分を残す(下の AI_TRIAGE_TOKEN_BUDGET も参照)。
+MAX_TRIAGE_PER_RUN = 250
 TRIAGE_BATCH_SIZE = 35
 
 # 仕分け枠のうち、国別トップニュース(大事件の判定用)に使う割合。残りがローカル候補。
-TRIAGE_TOP_SHARE = 0.6
+TRIAGE_TOP_SHARE = 0.5
+
+# 1回の実行でAIに使ってよいトークン数の目安(実際の usage の合計で数える)。
+#   AI_TRIAGE_TOKEN_BUDGET: 仕分けがこれを超えたら、残りのバッチは回さず要約・和訳に枠を残す。
+#   AI_RUN_TOKEN_BUDGET   : 修復ステップ(過去の未翻訳分の直し)は、全体がこれを超えたら次回に回す。
+AI_TRIAGE_TOKEN_BUDGET = 45000
+AI_RUN_TOKEN_BUDGET = 110000
+
+# 修復ステップ: 地図にすでにある記事・大事件のうち、タイトルが日本語になっていない/要約が無いものを、
+# 1回の実行で最大この件数まで直す(新規の要約・和訳のあとに、残りのAI枠で行う)。
+REPAIR_MAX_PER_RUN = 20
 
 # 国別トップニュースのうち、仕分けに回す各国の先頭件数(取得は NEWS_MAX_ITEMS_PER_COUNTRY 件まで)。
 TOP_TRIAGE_PER_COUNTRY = 5
@@ -420,10 +468,11 @@ FUNNY_RSS_FEEDS = [
     ("カラパイア", "http://karapaia.com/index.rdf"),
     ("らばQ", "http://labaq.com/index.rdf"),
     ("Good News Network", "https://www.goodnewsnetwork.org/feed/"),
-    ("Oddity Central", "https://www.odditycentral.com/feed"),
     ("UPI Odd News", "https://rss.upi.com/news/odd_news.rss"),
-    ("Positive News", "https://www.positive.news/feed/"),
 ]
+# 2026-12-07: GitHub Actions上で Oddity Central(XMLのParseError)と Positive News(HTTP 403)は
+# 取得できなかったので外した。Redditも全サブレディットが404/429で取れず、取れた分も米国寄りに
+# なるため、取得処理ごと削除した。
 FUNNY_RSS_MAX_ITEMS_PER_FEED = 30
 
 # 日本語の取得元(日本のフィード扱い)の表示名。ここに出てきた出来事(event_key)は
@@ -439,6 +488,13 @@ JAPANESE_FEED_LABELS = ["カラパイア", "らばQ"]
 COUNTRY_SHARE_MAX = 0.05
 JAPAN_MAX_PINS = 10
 JAPAN_COUNTRY_NAME = "日本"
+
+# ローカル枠は「その土地の話題」を載せる場所。国別トップニュース(全国ニュース・国政)ばかりに
+# ならないよう、取得元の種類ごとに選抜のおすすめ度へ足す点数(LOCAL_SOURCE_SCORE_BONUS)と、
+# 1回の実行でトップニュース由来を入れてよい件数の上限(LOCAL_TOP_FEED_MAX_PER_RUN)を決める。
+# 2026-12-07: 本番の最初の実行で、ローカル14件のうち約10件が各国トップの国政ニュースだった。
+LOCAL_SOURCE_SCORE_BONUS = {"local": 1.0, "funny_search": 0.5, "funny_rss": 0.5, "top": 0.0}
+LOCAL_TOP_FEED_MAX_PER_RUN = 3
 
 # 地域の一覧(フロントの総合画面の絞り込みチップの並びと、AIに選ばせる地域名)。
 # 地域は表示用の分類で、選抜のノルマには使わない。

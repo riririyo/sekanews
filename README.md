@@ -12,11 +12,11 @@
 ## 全体の流れ(2時間ごとに自動更新)
 
 ```
-① 取得        国別トップニュース(約70カ国) + 都市名検索(約95都市) + 面白系RSS/Reddit/キーワード検索
-② 見出しの仕分け  AIが見出しだけを見て event_key / 国 / 地名 / ジャンル / おすすめ度 を返す(最大400件)
+① 取得        国別トップニュース(約70カ国) + 都市名検索(約95都市) + 面白系RSS/キーワード検索
+② 見出しの仕分け  AIが見出しだけを見て event_key / 国 / 地名 / ジャンル / おすすめ度 を返す(最大250件。トークン予算あり)
 ③ 大事件の判定   AIは使わない集計。国別トップの見出しをevent_keyでまとめ、報じている国数を数える
 ④ ローカル枠の選抜  日本で報じ済み・大事件に含まれるものを除き、国別上限を守って新規14件
-⑤ 本文要約      選ばれた記事と大事件の代表記事だけ、ページ本文を読んでAIが日本語要約
+⑤ 本文要約・和訳  大事件 → 新規ピン → 過去の未翻訳分の修復(最大20件)の順に、ページ本文を読んでAIが日本語要約
 ⑥ 座標変換      Nominatim(1秒1回・キャッシュ利用)
 ⑦ マージ・出力   前回分(48時間以内)と合わせて news_data.json(items + events)を出力
 ```
@@ -37,8 +37,12 @@
 
 - 日本のフィード(日本のトップ・日本の都市・日本語の取得元)に出てきた `event_key` と同じ出来事は外す
   (= 日本で報じられていないものだけ。日本国内のローカルニュース自体は可、ただし上限10件)。
-- 大事件に含まれる記事は外す(大事件側で表示するため)。
-- `score` の高い順に、**1カ国あたり地図全体の5%(`COUNTRY_SHARE_MAX`。300件なら15件)、日本は10件(`JAPAN_MAX_PINS`)**
+- 大事件に含まれる記事は外す(大事件側で表示するため)。URL一致・event_keyが同じ出来事に加えて、
+  **大事件の見出し・event_keyに出てくる固有名詞(人名・組織名・地名。国名は除く)が、候補の見出し・event_keyにも出てきたら
+  同じ出来事とみなして外す**(言語が違ってevent_keyが割れた同じ記事の漏れ防止)。
+- 取得元の種類で点を補正する(`LOCAL_SOURCE_SCORE_BONUS`。都市検索を優先)。国別トップ由来は1回に
+  `LOCAL_TOP_FEED_MAX_PER_RUN`(3)件まで(全国ニュース・国政ばかりにしない)。
+- 補正後の `score` の高い順に、**1カ国あたり地図全体の5%(`COUNTRY_SHARE_MAX`。300件なら15件)、日本は10件(`JAPAN_MAX_PINS`)**
   を、既に地図にあるピンも含めて守りながら `NEW_PINS_PER_RUN`(14)件選ぶ。同点は、地図にあるピンが少ない国を優先して国をばらす。
 
 ### 本文の要約(`article_body.py`)
@@ -55,8 +59,14 @@
 `config.py` の `AI_PROVIDERS`(OpenAI互換のプロバイダ×モデル)を上から順に試します。
 
 - APIキーが無いプロバイダは**黙ってスキップ**します。Groqのキーだけでも必ず動きます。
-- 429でRetry-Afterが長い(`AI_RETRY_GIVE_UP_THRESHOLD_SEC`超)/ 1日の上限エラー / 404(モデル廃止)/ 401・403 のモデルは、
-  その実行中は「使い切り」扱いにして次のモデル・プロバイダへ回します。短い429は待って再試行します。
+- **429**: Retry-Afterが無い/短い(`AI_RETRY_GIVE_UP_THRESHOLD_SEC`=90秒以下)ときは「毎分の上限」なので、その秒数(+ゆらぎ)待って
+  **同じモデルで**再試行します(回数に上限 `AI_RATE_LIMIT_MAX_WAITS`)。Retry-Afterがしきい値超、または本文に1日の上限
+  (tokens per day / TPD / RPD)とあるとき、404(モデル廃止)、401・403 のモデルだけ、その実行中は「使い切り」扱いにして次へ回します。
+  (Groqの毎分の上限の文言にも `billing` のURLが付くので、`billing` では1日の上限と判定しません。)
+- **ペーシング**: モデルごとの毎分トークン数(`tpm`)の85%を超えそうなら送る前に待ちます。レスポンスヘッダー
+  `x-ratelimit-remaining-tokens` / `x-ratelimit-reset-tokens` も見ます。AI呼び出しは1モデルにつき1件ずつ(直列)です。
+- **モデル確認**: 実行の最初に各社の `GET {base_url}/models` を呼び、設定にあるのに一覧に無いモデルは外します(ログに出ます)。
+  一覧が取れなければ設定のまま使います。
 - JSONで返させ、`response_format` が使えない場合は外して呼び直し、本文からJSONを取り出します。形式のおかしい応答は捨てます。
 - 応答の `usage` からプロバイダ別のトークン使用量をログに出します(`[AI-USAGE]`)。APIキーやAuthorizationヘッダーは一切ログに出しません。
 - モデル名は各社で変わります。`config.py` のコメントのとおり、各社のコンソールで最新を確認してください。
@@ -67,7 +77,8 @@
 |---|---|
 | `pipeline.py` | 本体。取得→仕分け→大事件→ローカル選抜→本文要約→座標→マージ・出力 |
 | `ai_client.py` | 複数プロバイダ対応のAIクライアント |
-| `events.py` | 大事件の判定(event_keyのまとめ・国数集計・前回との照合) |
+| `events.py` | 大事件の判定(event_keyのまとめ・国数集計・前回との照合・固有名詞の抽出) |
+| `jatext.py` | タイトルが日本語になっているかの判定(修復ステップ用) |
 | `article_body.py` | 記事ページの取得、本文抽出、og:image抽出 |
 | `config.py` | 設定。基本ここの数字をいじるだけ |
 | `index.html` | フロント(地図)。`news_data.json` を読んで、大事件の円・帯とニュースのピンを出す |
@@ -161,7 +172,8 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
 - **ピンの総数・保持期間**: `MAX_PINS_TOTAL`(300)、`ITEM_MAX_AGE_HOURS`(48)、1回に足す件数 `NEW_PINS_PER_RUN`(14)。
 - **国別の上限**: `COUNTRY_SHARE_MAX`(0.05)、`JAPAN_MAX_PINS`(10)。
 - **大事件のしきい値**: `BIG_EVENT_MIN_COUNTRIES`(8)、`BIG_EVENT_MAJOR_COUNTRIES`(12)、`EVENT_KEY_MATCH_JACCARD`(0.6)、`EVENT_TTL_HOURS`(24)。
-- **AIに回す見出し数**: `MAX_TRIAGE_PER_RUN`(400)、`TRIAGE_BATCH_SIZE`(35)、`TOP_TRIAGE_PER_COUNTRY`(5)。目安は1日70〜80万トークン。
+- **AIに回す見出し数・予算**: `MAX_TRIAGE_PER_RUN`(250)、`TRIAGE_BATCH_SIZE`(35)、`TOP_TRIAGE_PER_COUNTRY`(5)、`AI_TRIAGE_TOKEN_BUDGET`(仕分けの上限)、`AI_RUN_TOKEN_BUDGET`(修復を回す上限)、`REPAIR_MAX_PER_RUN`(20)。1回約6万トークン。
+- **ローカル枠の質**: `LOCAL_SOURCE_SCORE_BONUS`、`LOCAL_TOP_FEED_MAX_PER_RUN`。
 - **取得元**: `NEWS_COUNTRIES`(国別トップ)、`LOCAL_CITIES`(都市検索)、`ENABLE_TOP_FEEDS` / `ENABLE_LOCAL_CITY_FEEDS`、面白系の `FUNNY_*`。
 - **ジャンルと色**: `VALID_GENRES` / `GENRE_COLORS` / `GENRE_MIGRATION`。
 - **センシティブワードのブロックリスト**: `SENSITIVE_KEYWORDS`。該当する見出しはピン・大事件に載せない。
@@ -194,6 +206,8 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
 
 - `[ERROR] 使えるAIプロバイダがありません` → `GROQ_API_KEY`(環境変数 or GitHub Secrets)を確認。
 - `[AI] ... はこの実行中は使いません` → そのモデルが1日の上限・廃止・認証エラー。コンソールで状況とモデル名を確認。
+  毎分の上限(429でRetry-Afterが短い)は待って再試行するだけなので、このログは出ません(`レート制限(429) -> N秒待って` が出る)。
+- タイトルが原題(スペイン語など)・要約なしのピンがある → AIが使えなかった回の取りこぼし。次回以降、1回最大20件ずつ自動で直します(ログの `[REPAIR]`)。
 - 大事件が出ない → 国別トップのフィード取得やAIの仕分けが失敗している可能性。ログの `[EVENT]` `[AI] 仕分け完了` を確認。
   しきい値を下げるなら `BIG_EVENT_MIN_COUNTRIES`。
 - 「見出しからの推測」ばかりになる → ログの `[PAGE] 本文なし内訳` で理由(`gnews_resolve_failed` / `http_403` / `no_body` など)を確認。
