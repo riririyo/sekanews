@@ -602,7 +602,7 @@ SENSITIVE_KEYWORDS = [
 # ⑤ ジオコーディング (Nominatim / OpenStreetMap)
 # ---------------------------------------------------------------------------
 # 利用規約で必須。アプリ名と連絡先メールアドレスを入れておくこと。
-NOMINATIM_USER_AGENT = "WorldNewsMapApp/1.0 (rimocon.rimocon.rimocon@gmail.com)"
+NOMINATIM_USER_AGENT = "WorldNewsMapApp/1.0 (sekai.news.info@gmail.com)"
 
 # Nominatimは「1秒に1回まで」が利用規約上のルール。余裕を持って1.1秒にしてある。
 # なお、無人の定期実行から継続的にアクセスし続ける使い方はNominatimの利用ポリシー上
