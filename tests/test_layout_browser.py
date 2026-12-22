@@ -269,7 +269,12 @@ def test_zoomed_all_the_way_out_the_globe_stays_big_and_names_stay_inside(open_p
 def test_wide_screens_use_a_side_panel(open_page, width, height, mobile):
     pg = open_page(width, height, mobile=mobile)
     sheet, reticle, events = rect(pg, "#sheet"), rect(pg, "#reticle"), rect(pg, "#events")
-    assert sheet["l"] <= 0.5 and sheet["w"] <= 421 and sheet["h"] >= height - 0.5
+    assert sheet["l"] <= 0.5 and sheet["w"] <= 421 and sheet["b"] >= height - 0.5
+    logo = rect(pg, "#logo")
+    if height <= 500:      # 背の低い横向きは、ロゴの帯の下でパネル全体が流れる
+        assert abs(sheet["t"] - logo["b"]) < 1
+    else:
+        assert sheet["t"] <= 0.5
     assert reticle["l"] > sheet["r"]
     assert not events["vis"] or events["l"] >= sheet["r"] - 0.5
     assert rect(pg, "#card .c-story")["b"] <= height
