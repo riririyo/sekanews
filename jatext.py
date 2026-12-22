@@ -78,3 +78,52 @@ def restore_latin_words(text, source):
         return m.group(0)
 
     return _MIXED.sub(replace, text or "")
+
+
+# ---------------------------------------------------------------------------
+# 見出しの掃除: 末尾の媒体名を落とす(index.html の cleanHeadline と同じ考え方)
+# ---------------------------------------------------------------------------
+_LEADING_BAIT = re.compile(r"^(見てください|ご覧ください|注目|WATCH|Watch)\s*[:：]\s*")
+_TAIL_PAREN = re.compile(r"^(.*?)\s*[（(]([^（）()]*(?:[（(][^（）()]*[）)])?[^（）()]*)[）)]$")
+_TAIL_PIPE = re.compile(r"^(.{8,}?)\s*[|｜]\s*([^|｜]{1,30})$")
+_TAIL_DASH = re.compile(r"^(.{8,}?)(?:\s+[-—–]\s+|\s*[—–―]\s*)([^-—–―]{1,30})$")
+
+
+def _outlet_key(text):
+    t = re.sub(r"^the\s+", "", str(text or "").lower())
+    t = re.sub(r"\.(com|net|org|co\.[a-z]{2}|co|il|in|uk|au)$", "", t)
+    return "".join(c for c in t if unicodedata.category(c)[0] in "LN")
+
+
+def _is_outlet(tail, source):
+    t = str(tail or "").strip()
+    if re.match(r"(媒体|出典|情報源)\s*[:：]", t) or re.fullmatch(r"オンライン|ニュース|速報|公式サイト", t):
+        return True
+    if re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+", t) and re.search(r"[A-Za-z]", t):
+        return True
+    a, b = _outlet_key(t), _outlet_key(source)
+    if not a or not b:
+        return False
+    return a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a))
+
+
+def clean_headline(title, source=""):
+    """見出しの末尾の媒体名・区切りと、頭の「見てください：」を落とす。文の途中では切らない。
+    媒体名と分からない括弧(「（公式）」「（79歳）」など)は残す。短くなりすぎる場合は元のまま。"""
+    original = str(title or "").strip()
+    t = _LEADING_BAIT.sub("", original)
+    for _ in range(3):
+        before = t
+        m = _TAIL_PAREN.match(t)
+        if m and _is_outlet(m.group(2), source):
+            t = m.group(1)
+        m = _TAIL_PIPE.match(t)
+        if m:
+            t = m.group(1)
+        m = _TAIL_DASH.match(t)
+        if m and _is_outlet(m.group(2), source):
+            t = m.group(1)
+        t = t.strip()
+        if t == before:
+            break
+    return t if len(t) >= 6 else original

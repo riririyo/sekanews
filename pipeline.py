@@ -45,7 +45,7 @@ import ai_client
 import article_body
 import junk
 import events as ev_mod
-from jatext import mixed_script_words, needs_japanese_title, restore_latin_words
+from jatext import clean_headline, mixed_script_words, needs_japanese_title, restore_latin_words
 from config import (
     AI_RUN_TOKEN_BUDGET,
     AI_VERIFY_MODELS,
@@ -1138,6 +1138,17 @@ NAME_RULE = (
     "1つの単語の中にカタカナとアルファベットやアクセント付き文字を混ぜない。\n"
 )
 
+# 見出しは短く(画面の一覧で2行に収める)。長すぎたもの(TITLE_MAX_CHARS 超)は1回だけ書き直させる。
+# コードで文の途中を切ることはしない
+TITLE_MAX_CHARS = 36
+TITLE_SHORTEN_MAX_PER_RUN = 20   # 地図に残っている長い見出しを、1回の実行で直す件数
+TITLE_SHORTEN_MAX_TRIES = 2      # 直らない記事に何度もAIを使わない
+HEADLINE_RULE = (
+    "title_ja は新聞の見出しのように、28字前後までで言い切る。いちばん大事な事実と、地名・人名は残し、"
+    "細かい経緯や修飾は省く。媒体名は書かない(「（媒体名）」や末尾の「 — 媒体名」「｜媒体名」を付けない)。"
+    "「見てください：」のような呼びかけも付けない。\n"
+)
+
 EVENT_TITLE_RULE = (
     "この記事は、世界の複数の国で同時に報じられている「出来事」の代表記事です。title_ja は記事の見出しの翻訳ではなく、"
     "出来事そのものを伝える中立なニュースの見出し(例: 「イスラエルでエイゼンコット氏が連立政権を樹立」)にする。"
@@ -1151,7 +1162,8 @@ def _build_body_summary_prompt(entry):
     system_prompt = (
         "あなたはニュース記事を日本語で要約する編集アシスタントです。"
         "記事の見出しと本文(先頭部分)が渡されます。次の2つをJSONで返してください。\n"
-        "1. title_ja: 見出しの自然な日本語訳。要約ではなく翻訳なので情報を削らない。既に日本語ならそのまま。\n"
+        "1. title_ja: 原題を日本語の短いニュース見出しにしたもの。原題に無いことは足さない。\n"
+        + HEADLINE_RULE +
         "2. summary_ja: 本文に基づく日本語の要約。3〜4文、120〜200字程度。"
         "1文目に一番大事な事実を書くこと(画面では1文目を大きく表示する)。"
         "本文に書かれていない数字・固有名詞・引用・推測を足さないこと。"
@@ -1184,7 +1196,8 @@ def _build_headline_summary_prompt(batch):
     system_prompt = (
         "あなたはニュースの編集アシスタントです。与えられるのは記事の見出し(タイトル)だけで、"
         "本文は取得できていません。各記事について次を返してください。\n"
-        "1. title_ja: 見出しを自然な日本語に翻訳したもの。情報を削らない。既に日本語ならそのまま。\n"
+        "1. title_ja: 原題を日本語の短いニュース見出しにしたもの。原題に無いことは足さない。\n"
+        + HEADLINE_RULE +
         "2. summary_ja: 見出しの内容を伝える日本語の1文だけ(80字以内)。見出しにある事実だけを書き、"
         "背景・影響・今後の見通しなどの推測は足さない。"
         "見出しに書かれていない具体的な数字・固有名詞・引用・結果を創作しないこと。\n"
@@ -1259,9 +1272,8 @@ def _translate_titles_only(entries, client):
     """要約まで回らなかった記事のタイトルだけを、1回のリクエストでまとめて和訳する(出力が小さく安い)。
     AIが使えるうちにできる最後の手段。失敗しても何もしない(原題のまま)。"""
     system_prompt = (
-        "あなたはニュースの見出しを日本語に翻訳する翻訳者です。各見出しを、情報を削らず自然な日本語に訳してください。"
-        "既に日本語ならそのまま返す。\n"
-        + NAME_RULE +
+        "あなたはニュースの見出しの翻訳者です。各見出しを日本語の短いニュース見出しにしてください。\n"
+        + HEADLINE_RULE + NAME_RULE +
         '出力は必ず {"results": [ {"index": 0, "title_ja": "..."}, ... ] } という形のJSONオブジェクトのみ。'
     )
     user_prompt = "以下の見出しを翻訳してください:\n" + "\n".join(f"{i}. {e['title']}" for i, e in enumerate(entries))
@@ -1328,6 +1340,77 @@ def _repair_mixed_script(entries, client):
             e["place_ja"] = ""
 
 
+def _shorten_titles(pairs, client):
+    """長すぎる見出しを、まとめて1回だけ短く書き直させる。pairs: [(原題, いまの日本語見出し, 媒体)]。
+    戻り値: {番号: 新しい見出し}。短くなっていて、日本語として崩れていないものだけ。"""
+    if not pairs:
+        return {}
+    system_prompt = (
+        "あなたはニュースの見出しを短くする編集者です。与えられた日本語の見出しを、同じ事実のまま短く書き直してください。\n"
+        + HEADLINE_RULE + NAME_RULE +
+        '出力は必ず {"results": [ {"index": 0, "title_ja": "..."}, ... ] } という形のJSONオブジェクトのみ。'
+    )
+    user_prompt = "\n".join(json.dumps({"index": i, "original": o, "title_ja": t}, ensure_ascii=False)
+                            for i, (o, t, _) in enumerate(pairs))
+    try:
+        parsed = client.chat_json(system_prompt, user_prompt, temperature=0.0,
+                                  validator=lambda p: _results_list(p) is not None,
+                                  est_output_tokens=len(pairs) * 60 + 100)
+    except Exception as e:
+        print(f"  [WARN] 見出しの書き直しに失敗(長いまま): {type(e).__name__}: {e}")
+        return {}
+    out = {}
+    for r in _results_list(parsed):
+        idx = r.get("index") if isinstance(r, dict) else None
+        if not isinstance(idx, int) or not 0 <= idx < len(pairs):
+            continue
+        original, old, source = pairs[idx]
+        new = clean_headline(_clean_text(r.get("title_ja"), 200), source)
+        if 8 <= len(new) < len(old) and not needs_japanese_title(new, original) and not mixed_script_words(new):
+            out[idx] = new
+    return out
+
+
+def _tidy_titles(entries, client):
+    """日本語になった見出しから媒体名を落とし、長すぎるものは1回だけ書き直させる。"""
+    japanese = [e for e in entries if not needs_japanese_title(e["title_ja"], e["title"], e.get("country", ""))]
+    for e in japanese:
+        e["title_ja"] = clean_headline(e["title_ja"], e.get("domain", ""))
+    long = [e for e in japanese if len(e["title_ja"]) > TITLE_MAX_CHARS]
+    if long and _ai_alive(client) and not _past_deadline(RUN_HARD_DEADLINE_SEC):
+        for i, title in _shorten_titles([(e["title"], e["title_ja"], e.get("domain", "")) for e in long], client).items():
+            long[i]["title_ja"] = title
+
+
+def shorten_item_titles(items, client):
+    """地図に残っているピンの見出しを直す。媒体名を落とすのはAI不要なので全件。
+    長すぎる見出しは、新しい順に少しずつ(AIの予算が残っている回だけ)書き直す。"""
+    for it in items:
+        title = it.get("title") or ""
+        if not it.get("isSponsored") and not needs_japanese_title(title, it.get("originalTitle"), it.get("country")):
+            it["title"] = clean_headline(title, it.get("sourceName", ""))
+    long = [it for it in items
+            if not it.get("isSponsored") and len(it.get("title") or "") > TITLE_MAX_CHARS
+            and not needs_japanese_title(it.get("title"), it.get("originalTitle"), it.get("country"))
+            and int(it.get("titleTries") or 0) < TITLE_SHORTEN_MAX_TRIES]
+    long.sort(key=lambda it: _effective_timestamp(it, None), reverse=True)
+    long = long[:TITLE_SHORTEN_MAX_PER_RUN]
+    if not long:
+        return 0
+    if (not _ai_alive(client) or _past_deadline(RUN_SOFT_DEADLINE_SEC)
+            or _tokens_used(client) + len(long) * 200 > AI_RUN_TOKEN_BUDGET):
+        print(f"  [REPAIR] 長い見出し{len(long)}件は次回に回します")
+        return 0
+    new = _shorten_titles([(it.get("originalTitle") or it["title"], it["title"], it.get("sourceName", "")) for it in long], client)
+    for i, it in enumerate(long):
+        if i in new:
+            it["title"] = new[i]
+        if len(it["title"]) > TITLE_MAX_CHARS:
+            it["titleTries"] = int(it.get("titleTries") or 0) + 1
+    print(f"  [REPAIR] 長い見出し{len(long)}件のうち{len(new)}件を短くしました")
+    return len(new)
+
+
 def summarize_entries(entries, client=None):
     """entries: {"title","domain","body"} の辞書のリスト。各辞書に title_ja / summary_ja / headline_only を埋める。
     本文がある記事は1件ずつ本文から要約(headline_only=False)。本文が無い/本文要約に失敗した記事は、
@@ -1365,6 +1448,7 @@ def summarize_entries(entries, client=None):
     if untranslated and _ai_alive(client):
         translated = _translate_titles_only(untranslated[:60], client)
     _repair_mixed_script(entries, client)
+    _tidy_titles(entries, client)
     print(f"  [SUMMARY] 要約: 本文から{sum(1 for e in entries if not e['headline_only'])}件 / "
           f"見出しから{len(need_headline)}件 / タイトルだけ和訳{translated}件 / "
           f"原題のまま{sum(1 for e in entries if needs_japanese_title(e['title_ja'], e['title'], e.get('country', '')))}件")
@@ -2078,6 +2162,7 @@ def main(client=None):
         print(f"  [REPAIR] 今回のAI予算({AI_RUN_TOKEN_BUDGET}トークン)に達したため、{len(repair_targets)}件は次回に回します")
     else:
         repair_items(repair_targets, client)
+    shorten_item_titles(kept_prev, client)
 
     print("=== ⑦ 座標変換 (Nominatim) ===")
     cache = load_geocode_cache()
