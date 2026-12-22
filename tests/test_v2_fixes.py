@@ -206,7 +206,7 @@ def test_find_item_repairs_picks_untranslated_or_summaryless_newest_first_up_to_
 
 
 def test_repair_items_translates_and_summarizes_from_body(monkeypatch):
-    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None: {
+    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None, lang="": {
         "body": "本文" * 200, "image": "https://img.example/x.jpg", "reason": "ok"})
     item = _bad_item(1)
 
@@ -223,7 +223,7 @@ def test_repair_items_translates_and_summarizes_from_body(monkeypatch):
 
 
 def test_repair_items_leaves_item_untouched_when_ai_is_down(monkeypatch):
-    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None: {"body": "", "image": None, "reason": "no_body"})
+    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None, lang="": {"body": "", "image": None, "reason": "no_body"})
 
     class Down:
         def chat_json(self, *a, **k):
@@ -267,7 +267,7 @@ def test_prepare_event_repairs_builds_candidates_from_stored_articles_and_respec
 
 
 def test_failed_resummary_does_not_overwrite_existing_japanese_event_title(monkeypatch):
-    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None: {"body": "", "image": None, "reason": "no_body"})
+    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None, lang="": {"body": "", "image": None, "reason": "no_body"})
 
     class Down:
         def chat_json(self, *a, **k):

@@ -77,7 +77,7 @@ def test_attach_summaries_to_events_uses_news_report_and_sets_rep_first(monkeypa
     c = cands()
     ev = {"id": "evt-1", "eventKey": "Eisenkot formed Israeli government", "title": "", "summary": "", "articles": [],
           "_needs_summary": True, "_candidates": [{**x, "_country_label": "イスラエル"} for x in c]}
-    monkeypatch.setattr(pipeline, "fetch_pages", lambda urls: {"https://g/1": {"body": "o" * 500}, "https://g/2": {"body": "n" * 500}})
+    monkeypatch.setattr(pipeline, "fetch_pages", lambda urls, langs=None: {"https://g/1": {"body": "o" * 500}, "https://g/2": {"body": "n" * 500}})
     client = Fake({"title_ja": "イスラエルでエイゼンコット氏が連立政権を樹立", "summary_ja": "要約です。"})
     pipeline.attach_summaries_to_events([ev], client)
     assert ev["title"].startswith("イスラエルで") and ev["articles"][0]["url"] == "https://g/2"

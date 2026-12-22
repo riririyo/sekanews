@@ -5,6 +5,7 @@ import json
 import pytest
 
 import ai_client
+import pipeline
 from ai_client import AIClient, AIUnavailableError, extract_json
 
 PROVIDERS = [
@@ -71,9 +72,9 @@ class Clock:
         self.t += s
 
 
-def make_paced(script, env, tpm=1000, **kw):
+def make_paced(script, env, tpm=1000, models=("groq-big",), **kw):
     clock = Clock()
-    providers = [dict(PROVIDERS[0], tpm={"groq-big": tpm, "groq-small": tpm})] + PROVIDERS[1:]
+    providers = [dict(PROVIDERS[0], models=list(models), tpm={m: tpm for m in models})] + PROVIDERS[1:]
     client = AIClient(providers=providers, http_post=FakePost(script), sleep=clock.sleep, clock=clock, environ=env,
                       max_retries=2, give_up_sec=90, jitter=lambda: 0.0, **kw)
     return client, clock
@@ -235,7 +236,8 @@ GROQ_TPM_BODY = (
 
 def test_groq_per_minute_429_with_billing_link_waits_and_retries_same_model():
     script = {"groq.example": [FakeResp(429, headers={"Retry-After": "13"}, text=GROQ_TPM_BODY), FakeResp(200, OK)]}
-    client, sleeps = make(script, {"T_GROQ_KEY": SECRET})
+    client, clock = make_paced(script, {"T_GROQ_KEY": SECRET}, tpm=None)
+    sleeps = clock.sleeps
     assert client.chat_json("s", "u")
     assert [c["model"] for c in client._post.calls] == ["groq-big", "groq-big"]
     assert sleeps == [13.0] and not client._exhausted
@@ -426,3 +428,57 @@ def test_default_groq_models_do_not_include_retired_llama_and_all_have_tpm():
     # 予備の候補(qwen・minimax)は上限が分からないので tpm なし(応答ヘッダーで調整する)
     assert set(groq["models"][:4]) <= set(groq["tpm"])
     assert {"qwen/qwen3.8-27b", "minimaxai/minimax-m2.7"} <= set(groq["models"])
+
+
+# ---------------------------------------------------------------------------
+# モデルの分散(毎分の上限で詰まったら、空いている別のモデルへ)
+# ---------------------------------------------------------------------------
+def test_saturated_model_spreads_to_the_next_one_and_sleeps_only_when_all_are_full(capsys):
+    script = {"groq.example": [FakeResp(200, OK, usage=USAGE600)]}
+    client, clock = make_paced(script, {"T_GROQ_KEY": SECRET}, tpm=1000, models=("groq-big", "groq-small"))
+    for _ in range(2):
+        client.chat_json("s", "u", est_output_tokens=500)
+    assert [c["model"] for c in client._post.calls] == ["groq-big", "groq-small"] and clock.sleeps == []
+    client.chat_json("s", "u", est_output_tokens=500)            # 両方いっぱい → 先に空くbigを待つ
+    assert client._post.calls[-1]["model"] == "groq-big"
+    assert len(clock.sleeps) == 1 and 55 <= clock.sleeps[0] <= 65
+    client.log_usage()
+    out = capsys.readouterr().out
+    assert "groq/groq-big: リクエスト2回" in out and "groq/groq-small: リクエスト1回" in out
+
+
+def test_long_429_goes_to_another_model_and_comes_back_later():
+    script = {"groq.example": [FakeResp(429, headers={"Retry-After": "40"}, text="slow"), FakeResp(200, OK)]}
+    client, clock = make_paced(script, {"T_GROQ_KEY": SECRET}, tpm=None, models=("groq-big", "groq-small"))
+    client.chat_json("s", "u")
+    assert [c["model"] for c in client._post.calls] == ["groq-big", "groq-small"]
+    assert clock.sleeps == [] and not client._exhausted
+    client.chat_json("s", "u")                                   # まだ40秒たっていないのでsmall
+    clock.t += 41
+    client.chat_json("s", "u")
+    assert [c["model"] for c in client._post.calls][2:] == ["groq-small", "groq-big"]
+
+
+def test_max_tokens_is_sent_and_kept_within_the_minute_budget():
+    script = {"groq.example": [FakeResp(200, OK)]}
+    client, _ = make_paced(script, {"T_GROQ_KEY": SECRET}, tpm=3000)
+    client.chat_json("s", "u", max_tokens=1000)
+    client.chat_json("s", "u", max_tokens=9000)
+    assert [c["payload"]["max_tokens"] for c in client._post.calls] == [1000, 2800]
+
+
+def test_cut_off_json_is_salvaged_from_content_and_from_failed_generation():
+    cut = '{"results":[{"index":0},{"index":1},{"index":2,"ca'
+    failed = json.dumps({"error": {"code": "json_validate_failed", "failed_generation": cut}})
+    script = {"groq.example": [FakeResp(200, cut), FakeResp(400, text=failed)]}
+
+    class Failed(FakeResp):
+        def json(self):
+            return json.loads(self.text)
+    script["groq.example"][1] = Failed(400, text=failed)
+    client, _ = make(script, {"T_GROQ_KEY": SECRET})
+    for _ in range(2):
+        got = client.chat_json("s", "u", validator=lambda p: isinstance(p, dict) and "results" in p,
+                               salvage=pipeline._salvage_results)
+        assert [r["index"] for r in got["results"]] == [0, 1]
+    assert len(client._post.calls) == 2

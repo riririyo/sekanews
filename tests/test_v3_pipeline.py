@@ -149,14 +149,14 @@ class KeyClient:
         return out
 
 
-def test_key_pass_uses_non_english_headlines_in_batches_of_60():
+def test_key_pass_asks_non_english_headlines_first_in_batches_of_60():
     arts = [top(i, f"見出し{i}", f"国{i}", "ja", rank=i % 12) for i in range(150)]
     arts += [top(900, "English headline", "アメリカ", "en-US")]
     client = KeyClient()
     keys = pipeline.key_top_headlines(arts, client)
     assert all(len(p.split("\n")) <= 60 for p in client.prompts)
-    assert len(keys) == sum(1 for a in arts if a["_hl"] == "ja" and a["_rank"] < 10)
-    assert "English headline" not in "".join(client.prompts)
+    assert len(keys) == sum(1 for a in arts if a["_hl"] == "ja" and a["_rank"] < 10) + 1
+    assert "English headline" in client.prompts[-1] and "English headline" not in "".join(client.prompts[:-1])
 
 
 def test_key_pass_stops_at_its_token_budget():
@@ -250,7 +250,7 @@ def test_place_ja_rejects_sentences_and_english():
 
 
 def test_event_summary_supplies_location_and_japanese_name(monkeypatch):
-    monkeypatch.setattr(pipeline, "fetch_pages", lambda urls: {u: {"body": "本文" * 200} for u in urls})
+    monkeypatch.setattr(pipeline, "fetch_pages", lambda urls, langs=None: {u: {"body": "本文" * 200} for u in urls})
 
     class AI:
         def chat_json(self, system, user, validator=None, **kw):

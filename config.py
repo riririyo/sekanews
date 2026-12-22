@@ -49,6 +49,7 @@ AI_PROVIDERS = [
             "openai/gpt-oss-20b": 8000,
             "meta-llama/llama-4-scout-17b-16e-instruct": 30000,
             "moonshotai/kimi-k2-instruct-0905": 10000,
+            "qwen/qwen3.8-27b": 6000,   # 公表値を未確認なので低めの目安
         },
     },
     {
@@ -86,6 +87,8 @@ AI_TPM_SAFETY = 0.85
 AI_CHARS_PER_TOKEN = 2.5           # 日本語・多言語の見出しが混ざるので、少し多めに見積もる
 AI_DEFAULT_OUTPUT_TOKENS = 1500    # 呼び出し側が出力の見積もりを渡さなかったときの値
 AI_MAX_PACING_WAIT_SEC = 65        # ペーシングで1回に待つ秒数の上限
+# 使いたい順のモデルがこの秒数より長く待つ必要があるときは、毎分の枠が空いている別のモデルへ回す。
+AI_SPREAD_WAIT_SEC = 8
 
 # 実行の最初に各社の GET {base_url}/models でモデル一覧を取り、載っていないモデルを外す。
 # 一覧が取れなかった(通信エラーなど)ときは、設定のモデルをそのまま使う。
@@ -106,7 +109,10 @@ AI_REQUEST_TIMEOUT_SEC = 60
 # 2026-12-07: 400件→250件。仕分けでAI枠を使い切り、選ばれた記事の要約・和訳が回らなかった前例があるため、
 #             要約・和訳の分を残す(下の AI_TRIAGE_TOKEN_BUDGET も参照)。
 MAX_TRIAGE_PER_RUN = 250
-TRIAGE_BATCH_SIZE = 35
+TRIAGE_BATCH_SIZE = 20
+# 仕分けの出力の上限(max_tokens)= 件数×1件分 + 考える(reasoning)分の余裕
+TRIAGE_OUTPUT_TOKENS_PER_ITEM = 120
+TRIAGE_REASONING_MARGIN = 1500
 
 # 仕分け枠のうち、国別トップニュース(大事件の判定用)に使う割合。残りがローカル候補。
 # 2026-12-07: 注目(4カ国〜)も拾うため 0.5→0.6。仕分けの総数(MAX_TRIAGE_PER_RUN)は変えないので、AIの使用量はほぼ同じ
@@ -116,7 +122,7 @@ TRIAGE_TOP_SHARE = 0.6
 # 1回の実行でAIに使ってよいトークン数の目安(実際の usage の合計で数える)。
 #   AI_TRIAGE_TOKEN_BUDGET: 仕分けがこれを超えたら、残りのバッチは回さず要約・和訳に枠を残す。
 #   AI_RUN_TOKEN_BUDGET   : 修復ステップ(過去の未翻訳分の直し)は、全体がこれを超えたら次回に回す。
-AI_TRIAGE_TOKEN_BUDGET = 45000
+AI_TRIAGE_TOKEN_BUDGET = 70000
 AI_RUN_TOKEN_BUDGET = 150000
 # 1件あたりのトークン数の見積もり。予算を超えそうな回は、おすすめ度の低い記事から
 # 「本文から要約」をやめて「見出しからまとめて要約」に切り替える(それでも足りなければ件数を減らす)。
@@ -125,8 +131,8 @@ AI_EST_TOKENS_HEADLINE_SUMMARY = 300
 
 # 実行時間の締め切り(開始からの秒数)。GitHub Actionsの40分制限に当たらないようにする。
 # SOFTを過ぎたら本文要約をやめて見出し要約にする。HARDを過ぎたらAIを呼ばずに書き出しへ進む。
-RUN_SOFT_DEADLINE_SEC = 26 * 60
-RUN_HARD_DEADLINE_SEC = 32 * 60
+RUN_SOFT_DEADLINE_SEC = 14 * 60
+RUN_HARD_DEADLINE_SEC = 16 * 60
 
 # 修復ステップ: 地図にすでにある記事・大事件のうち、タイトルが日本語になっていない/要約が無いものを、
 # 1回の実行で最大この件数まで直す(新規の要約・和訳のあとに、残りのAI枠で行う)。
@@ -161,7 +167,12 @@ EVENT_KEY_MATCH_JACCARD = 0.6
 # 「番号: 英語のevent_key」だけ返させる。英語版のフィードは固有名詞と単語の重なりで束ねるのでAIを使わない。
 EVENT_PASS_PER_COUNTRY = 10
 EVENT_PASS_BATCH_SIZE = 60
-EVENT_PASS_TOKEN_BUDGET = 32000
+EVENT_PASS_TOKEN_BUDGET = 40000
+# 言い回しの違うevent_keyを同じ出来事にまとめる追加のAI呼び出し(最大2回)。1回目は国数の多い順に CANON_BATCH_SIZE 件、
+# 2回目は上位 CANON_ANCHORS 件 + 続きの CANON_BATCH_SIZE 件。
+CANON_BATCH_SIZE = 120
+CANON_ANCHORS = 40
+EVENT_LOG_TOP_CLUSTERS = 12        # 実行のたびにログへ出す、まとまりの上位件数
 EVENT_TTL_HOURS = 24               # この時間再検出されなければ大事件を消す
 EVENT_MAX_RELATED_ARTICLES = 10    # 大事件1件に持たせる関連記事の最大数
 EVENT_MAX_DISPLAY = 20             # JSONに載せる出来事の最大数(画面の帯に出すのは段階順に最大6件)
@@ -187,7 +198,7 @@ NEWS_RSS_URL_TEMPLATE = "https://news.google.com/rss?hl={hl}&gl={gl}&ceid={ceid}
 NEWS_REQUEST_DELAY_SEC = 1.5
 
 # ニュース取得全体の締め切り(秒)。過ぎたら残りのフィードは飛ばして先へ進む。
-NEWS_FETCH_DEADLINE_SEC = 12 * 60
+NEWS_FETCH_DEADLINE_SEC = 10 * 60
 # Google Newsの5xx・429・通信エラーがこの回数続いたら、少し休んでから再開する。
 NEWS_FAIL_STREAK_LIMIT = 5
 NEWS_COOLDOWN_SEC = 60
@@ -516,6 +527,11 @@ JAPANESE_FEED_LABELS = ["カラパイア", "らばQ"]
 COUNTRY_SHARE_MAX = 0.05
 JAPAN_MAX_PINS = 10
 JAPAN_COUNTRY_NAME = "日本"
+# 日本のフィードの日本国内ニュースは「日本で報じられていない話」ではないので、よほど面白いものだけ載せる:
+# おすすめ度がこの値以上・選抜の点から減点・1回の実行で最大この件数。
+JAPAN_DOMESTIC_MIN_SCORE = 5
+JAPAN_DOMESTIC_PENALTY = 1.5
+JAPAN_DOMESTIC_MAX_PER_RUN = 2
 
 # ローカル枠は「その土地の話題」を載せる場所。国別トップニュース(全国ニュース・国政)ばかりに
 # ならないよう、取得元の種類ごとに選抜のおすすめ度へ足す点数(LOCAL_SOURCE_SCORE_BONUS)と、

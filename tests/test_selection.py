@@ -50,7 +50,7 @@ def test_low_score_and_missing_place_and_bad_genre_are_not_candidates():
 def test_events_reported_in_japan_are_excluded_but_japan_feed_items_are_kept():
     brazil_same = cand(1, key="Capybara bakery bread Nairobi hit")
     brazil_other = cand(2)
-    japan_item = cand(3, country="日本", japan=True, key="Capybara bakery bread Nairobi hit", place="Tokyo, Japan")
+    japan_item = cand(3, score=5, country="日本", japan=True, key="Capybara bakery bread Nairobi hit", place="Tokyo, Japan")
     picked = run([brazil_same, brazil_other, japan_item], japan_keys=["Capybara bread bakery Nairobi hit"])
     urls = {a["url"] for a in picked}
     assert brazil_same["url"] not in urls                 # 日本で既に報じられている出来事は外す
@@ -78,7 +78,7 @@ def test_per_country_cap_5_percent_counts_existing_pins():
 
 
 def test_japan_cap_is_10_total_including_existing():
-    arts = [cand(i, country="日本", score=5, japan=True, place="Sapporo, Japan") for i in range(30)] + [cand(100 + i, country="ケニア", score=1 + 1, place="Nairobi, Kenya") for i in range(30)]
+    arts = [cand(i, country="日本", score=5, japan=False, place="Sapporo, Japan") for i in range(30)] + [cand(100 + i, country="ケニア", score=1 + 1, place="Nairobi, Kenya") for i in range(30)]
     picked = run(arts, existing={"日本": 7}, new_count=14)
     assert sum(1 for a in picked if a["ai_country"] == "日本") == 3
     picked = run(arts, existing={}, new_count=14)
@@ -135,3 +135,15 @@ def test_triage_leftover_goes_to_other_group_when_one_is_short():
     arts = [mk("top", f"国{i}", 0, 0) for i in range(5)] + [mk("local", "日本", 0, i) for i in range(50)]
     picked = select_triage_candidates(arts, max_total=40)
     assert len(picked) == 40 and sum(1 for a in picked if a["_source_type"] == "top") == 5
+
+
+def test_japanese_domestic_items_need_a_top_score_and_are_capped_at_two():
+    domestic = [cand(i, country="日本", score=5, japan=True, place="Sapporo, Japan") for i in range(10)]
+    ordinary = [cand(50 + i, country="日本", score=4, japan=True, place="Kagoshima, Japan") for i in range(10)]
+    abroad = [cand(100 + i, country=f"国{i}", score=3) for i in range(10)]
+    picked = run(domestic + ordinary + abroad, new_count=30)
+    mine = [a for a in picked if a["ai_country"] == "日本"]
+    assert len(mine) == 2 and all(a["ai_score"] == 5 for a in mine)
+    assert len(picked) == 12
+    # 枠が少ないときは、減点されるので海外の話が先
+    assert run([domestic[0], cand(200, score=5)], new_count=1)[0]["ai_country"] == "ブラジル"

@@ -96,7 +96,9 @@ class FakeClient:
         print("  [AI-USAGE] fake")
 
     def chat_json(self, system, user, temperature=0.3, validator=None, **kw):
-        if '{"keys":' in system:   # 出来事を数える専用パス(番号: event_key)
+        if '{"groups":' in system:   # 言い回しの違うevent_keyの名寄せ
+            out = {"groups": []}
+        elif '{"keys":' in system:   # 出来事を数える専用パス(番号: event_key)
             self.calls["keys"] += 1
             out = {"keys": {}}
             for line in user.split("\n"):
@@ -140,7 +142,7 @@ def env(tmp_path, monkeypatch):
 
     fetch_log = []
 
-    def fetch_article(url, resolver=None):
+    def fetch_article(url, resolver=None, lang=""):
         fetch_log.append(url)
         n = int(re.search(r"CBM(\d+)", url).group(1))
         if n % 3 == 0:   # 3件に1件は本文が取れない(有料記事など)

@@ -149,7 +149,7 @@ def test_total_ai_failure_keeps_original_title_and_empty_summary():
 
 def test_body_never_leaks_into_output_items(monkeypatch):
     secret_body = "UNIQUE-BODY-TEXT-" + "z" * 400
-    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None: {"body": secret_body, "image": "https://img.example/a.jpg", "reason": "ok"})
+    monkeypatch.setattr(pipeline.article_body, "fetch_article", lambda url, resolver=None, lang="": {"body": secret_body, "image": "https://img.example/a.jpg", "reason": "ok"})
     monkeypatch.setattr(pipeline, "geocode_place", lambda place, cache: {"lat": 1.0, "lng": 2.0})
     arts = [{"title": "T", "url": "https://x.example/1", "domain": "x.example", "published_at": None,
              "ai_genre": "暮らし", "ai_region": "北米", "ai_country": "カナダ", "ai_score": 4, "ai_place": "Calgary, Canada",

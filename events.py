@@ -26,6 +26,7 @@ from datetime import timedelta
 from config import (
     BIG_EVENT_MAJOR_COUNTRIES,
     BIG_EVENT_MIN_COUNTRIES,
+    EVENT_LOG_TOP_CLUSTERS,
     NOTABLE_EVENT_MIN_COUNTRIES,
     EVENT_KEY_MATCH_JACCARD,
     EVENT_MAX_DISPLAY,
@@ -533,13 +534,74 @@ def _iso(dt):
     return dt.isoformat().replace("+00:00", "Z")
 
 
-def detect_big_event_clusters(top_articles, threshold=None):
+def _cluster_countries(cluster):
+    out = []
+    for a in cluster["articles"]:
+        c = a.get("_gl") or a.get("_country_label")
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
+def _cluster_key(cluster):
+    return _majority([a.get("ai_event_key", "").strip() for a in cluster["articles"]])
+
+
+def merge_clusters(clusters, groups):
+    """groups(同じ出来事だとAIが答えた clusters の番号の組)に従ってまとまりを合体する。番号の取り違えで
+    無関係な話がつながらないよう、組の中で単語を1つも共有しないものどうしは合体しない。"""
+    parent = list(range(len(clusters)))
+    words = [frozenset().union(*c["token_sets"]) for c in clusters]
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for group in groups or []:
+        if not isinstance(group, list):
+            continue
+        ids = [i for i in group if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(clusters)]
+        for n, i in enumerate(ids):
+            for j in ids[n + 1:]:
+                if words[i] & words[j]:
+                    parent[find(j)] = find(i)
+
+    merged = {}
+    for i, c in enumerate(clusters):
+        m = merged.setdefault(find(i), {"token_sets": [], "articles": []})
+        m["token_sets"] += c["token_sets"]
+        m["articles"] += c["articles"]
+    return list(merged.values())
+
+
+def log_top_clusters(clusters, limit=EVENT_LOG_TOP_CLUSTERS):
+    """国数の多いまとまりを上位からログに出す(大事件が0件のときに、どこまで届いていたかを確かめる)。"""
+    ranked = sorted(clusters, key=lambda c: (-len(_cluster_countries(c)), -len(c["articles"])))[:limit]
+    for n, c in enumerate(ranked, 1):
+        countries = _cluster_countries(c)
+        titles = " / ".join(a.get("title", "")[:60] for a in c["articles"][:2])
+        print(f"  [CLUSTER] {n}. {len(countries)}カ国 [{','.join(countries)}] "
+              f"key='{normalize_key(_cluster_key(c))}' 例: {titles}")
+
+
+def detect_big_event_clusters(top_articles, threshold=None, merge_groups=None):
     """国別トップニュースの記事から、NOTABLE_EVENT_MIN_COUNTRIES カ国以上にまたがるまとまりを返す(describe_cluster済み)。
-    ai_event_key のある記事はkeyで束ね、keyの無い英語フィードの記事は見出しの重なりで束ねる。"""
+    ai_event_key のある記事はkeyで束ね、keyの無い英語フィードの記事は見出しの重なりで束ねる。
+    merge_groups([{"key", "countries"}, ...]) があれば、言い回しの違う同じ出来事を合体してから国数を数える。"""
     clusters = cluster_by_event_key(top_articles, threshold)
     unkeyed = [a for a in top_articles if not a.get("ai_event_key") and _is_english_feed(a)]
     if unkeyed:
         clusters = cluster_headlines(unkeyed, clusters)
+    if merge_groups and len(clusters) > 1:
+        clusters = sorted(clusters, key=lambda c: (-len(_cluster_countries(c)),
+                                                   min(a.get("_rank", 0) for a in c["articles"])))
+        groups = merge_groups([{"key": _cluster_key(c), "countries": _cluster_countries(c)} for c in clusters])
+        before = len(clusters)
+        clusters = merge_clusters(clusters, groups)
+        print(f"  [EVENT] 言い回しの違う同じ出来事を合体: {before} -> {len(clusters)}まとまり")
+    log_top_clusters(clusters)
     described = [describe_cluster(c) for c in clusters]
     return [d for d in described if len(d["countries"]) >= NOTABLE_EVENT_MIN_COUNTRIES]
 

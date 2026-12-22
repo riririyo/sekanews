@@ -114,10 +114,12 @@ from config import (
     RUN_SOFT_DEADLINE_SEC,
     UPDATE_INTERVAL_MINUTES,
     VALID_GENRES,
+    TRIAGE_OUTPUT_TOKENS_PER_ITEM, TRIAGE_REASONING_MARGIN, CANON_BATCH_SIZE, CANON_ANCHORS,
+    JAPAN_DOMESTIC_MIN_SCORE, JAPAN_DOMESTIC_PENALTY, JAPAN_DOMESTIC_MAX_PER_RUN,
 )
 
 # Google Newsの中の人にbotだと弾かれないよう、普通のブラウザっぽいUser-Agentを付ける。
-NEWS_REQUEST_HEADERS = article_body.BROWSER_HEADERS
+NEWS_REQUEST_HEADERS = {"User-Agent": article_body.BROWSER_HEADERS["User-Agent"]}   # RSSの取得はUser-Agentだけ
 
 # 黄金角(度)。同じ座標に複数ピンが重なるとき、視覚的にきれいに散らすための
 # スパイラル配置に使う(向日葵の種の並びと同じ原理)。
@@ -505,7 +507,10 @@ def _build_triage_prompt(batch):
         "3=普通、1=かろうじて該当)。\n"
         "7. is_opinion: 社説・コラム・論評・分析・寄稿など、出来事そのものの報道ではなく意見や解説の記事ならtrue、"
         "ふつうのニュース報道ならfalse(例: \"What X must do\"、\"Opinion: ...\"、問いかけ形の見出しはtrue)。\n"
+        "   ありふれた小さな事故・事件(軽傷の交通事故、ぼや、小さな窃盗など)は1〜2にする。\n"
         "\n"
+        f"必ず index 0 から {len(batch) - 1} まで全{len(batch)}件を1件ずつ返すこと。"
+        f"載せない記事も省略せず category を{EXCLUDED_GENRE}にして返す。JSONは改行や字下げを入れずに詰めて書く。\n"
         '出力は必ず {"results": [ {"index": 0, "event_key": "...", "country": "...", "place": "...", '
         '"region": "...", "category": "...", "score": 3, "is_opinion": false}, ... ] } という形のJSONオブジェクトのみ。'
         "説明文やコードブロック記号は付けないこと。"
@@ -540,31 +545,61 @@ def _ai_alive(client):
     return bool(fn()) if callable(fn) else True
 
 
+def _result_index(r, size):
+    """結果1件の index(整数。"3" のような文字列も受け付ける)。範囲外・読めなければNone。"""
+    if not isinstance(r, dict):
+        return None
+    idx = r.get("index")
+    if isinstance(idx, str) and idx.strip().isdigit():
+        idx = int(idx)
+    if not isinstance(idx, int) or isinstance(idx, bool) or not 0 <= idx < size:
+        return None
+    return idx
+
+
+def _salvage_results(text):
+    """壊れた・途中で切れた応答から、最後まで書けている結果({"index": ...})だけを拾う。1件も無ければNone。"""
+    decoder, found, pos = json.JSONDecoder(), [], 0
+    while True:
+        pos = (text or "").find("{", pos)
+        if pos < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, pos)
+        except ValueError:
+            pos += 1
+            continue
+        if isinstance(obj, dict) and "index" in obj:
+            found.append(obj)
+            pos = end
+        else:
+            pos += 1
+    return {"results": found} if found else None
+
+
 def _process_triage_batch(batch, batch_num, total_batches, client):
-    """1バッチ分の仕分け。戻り値: (判定が付いた記事のリスト, センシティブ判定で外した件数)。
+    """1バッチ分の仕分け。戻り値: (判定が付いた記事のリスト, 判定が返ってこなかった記事のリスト)。
     ai_genre は VALID_GENRES のいずれか、またはEXCLUDED_GENRE(除外)。"""
     print(f"  [AI] 仕分けバッチ {batch_num}/{total_batches} ({len(batch)}件)")
     system_prompt, user_prompt = _build_triage_prompt(batch)
     try:
-        parsed = client.chat_json(system_prompt, user_prompt, validator=lambda p: _results_list(p) is not None,
-                                  est_output_tokens=len(batch) * 60 + 300)
+        parsed = client.chat_json(
+            system_prompt, user_prompt, validator=lambda p: _results_list(p) is not None,
+            est_output_tokens=len(batch) * 60 + 300,
+            max_tokens=len(batch) * TRIAGE_OUTPUT_TOKENS_PER_ITEM + TRIAGE_REASONING_MARGIN,
+            salvage=_salvage_results)
     except Exception as e:
         # APIキーやヘッダーはログに出さない(ai_client側でも伏せてある)
         print(f"  [SKIP] 仕分けバッチ{batch_num}を諦めて次へ: {type(e).__name__}: {e}")
-        return [], 0
+        return [], list(batch)
 
-    out, blocked, seen = [], 0, set()
+    out, seen = [], set()
     for r in _results_list(parsed):
-        if not isinstance(r, dict):
-            continue
-        idx = r.get("index")
-        if not isinstance(idx, int) or not (0 <= idx < len(batch)) or idx in seen:
+        idx = _result_index(r, len(batch))
+        if idx is None or idx in seen:
             continue
         seen.add(idx)
         article = batch[idx]
-        if _is_sensitive_title(article.get("title", "")):
-            blocked += 1
-            continue
 
         genre = (r.get("category") or "").strip()
         if genre not in VALID_GENRES:
@@ -586,43 +621,54 @@ def _process_triage_batch(batch, batch_num, total_batches, client):
             "ai_score": score,
             "ai_is_opinion": r.get("is_opinion") is True or str(r.get("is_opinion")).lower() == "true",
         })
-    return out, blocked
+    missing = [a for i, a in enumerate(batch) if i not in seen]
+    if missing:
+        print(f"  [AI] 仕分けバッチ{batch_num}: {len(out)}/{len(batch)}件の判定(残り{len(missing)}件)")
+    return out, missing
 
 
 def triage_articles(articles, client=None, token_budget=None):
     """見出しをTRIAGE_BATCH_SIZE件ずつAIに仕分けさせる。無料枠の毎分トークン数に引っかからないよう、
-    バッチは1つずつ順番に送る(間隔の調整は ai_client 側)。仕分けだけでAI枠を使い切って要約・和訳が
-    回らなくならないよう、仕分けで使ったトークンが token_budget(AI_TRIAGE_TOKEN_BUDGET)を超えたら、
-    残りのバッチは回さない。AIが全て使えなくなった場合も、残りは打ち切る。元の並び順で返す。"""
+    バッチは1つずつ順番に送る(間隔の調整は ai_client 側)。判定が返ってこなかった記事は、まとめて1回だけ
+    送り直す。仕分けだけでAI枠を使い切って要約・和訳が回らなくならないよう、仕分けで使ったトークンが
+    token_budget(AI_TRIAGE_TOKEN_BUDGET)を超えたら、残りのバッチは回さない。AIが全て使えなくなった場合も打ち切る。"""
     client = client or get_ai_client()
     token_budget = AI_TRIAGE_TOKEN_BUDGET if token_budget is None else token_budget
-    batches = [articles[i:i + TRIAGE_BATCH_SIZE] for i in range(0, len(articles), TRIAGE_BATCH_SIZE)]
-    results = []
-    blocked_total = 0
+    safe = [a for a in articles if not _is_sensitive_title(a.get("title", ""))]
+    if len(safe) != len(articles):
+        print(f"  [FILTER] センシティブな見出しのため対象外: {len(articles) - len(safe)}件")
     start_tokens = _tokens_used(client)
 
-    for i, batch in enumerate(batches):
-        spent = _tokens_used(client) - start_tokens
-        if spent >= token_budget:
-            print(f"  [AI] 仕分けで{spent}トークン使い、予算{token_budget}に達したため残り{len(batches) - i}バッチは回しません"
-                  "(要約・和訳の分を残すため)")
-            break
-        if not _ai_alive(client):
-            print(f"  [AI] 使えるモデルが無くなったため、残り{len(batches) - i}バッチの仕分けを打ち切ります")
-            break
-        try:
-            res, blocked = _process_triage_batch(batch, i + 1, len(batches), client)
-        except Exception as e:
-            print(f"  [SKIP] 仕分けバッチ{i + 1}で予期しない例外: {e}")
-            res, blocked = [], 0
-        results.append(res)
-        blocked_total += blocked
+    def run(targets, label):
+        batches = [targets[i:i + TRIAGE_BATCH_SIZE] for i in range(0, len(targets), TRIAGE_BATCH_SIZE)]
+        done, missing = [], []
+        for i, batch in enumerate(batches):
+            spent = _tokens_used(client) - start_tokens
+            if spent >= token_budget:
+                print(f"  [AI] 仕分けで{spent}トークン使い、予算{token_budget}に達したため残り{len(batches) - i}バッチは回しません"
+                      "(要約・和訳の分を残すため)")
+                break
+            if not _ai_alive(client):
+                print(f"  [AI] 使えるモデルが無くなったため、残り{len(batches) - i}バッチの仕分けを打ち切ります")
+                break
+            try:
+                res, rest = _process_triage_batch(batch, f"{label}{i + 1}", len(batches), client)
+            except Exception as e:
+                print(f"  [SKIP] 仕分けバッチ{label}{i + 1}で予期しない例外: {e}")
+                res, rest = [], list(batch)
+            done += res
+            missing += rest
+        return done, missing
 
-    triaged = [a for batch_result in results for a in (batch_result or [])]
-    if blocked_total:
-        print(f"  [FILTER] センシティブな見出しのため対象外: {blocked_total}件")
+    triaged, missing = run(safe, "")
+    if missing:
+        print(f"  [AI] 判定が返らなかった{len(missing)}件を1回だけ送り直します")
+        triaged += run(missing, "再")[0]
+
+    order = {a.get("url"): i for i, a in enumerate(safe)}
+    triaged.sort(key=lambda a: order.get(a.get("url"), 0))   # 元の並び順で返す
     usable = sum(1 for a in triaged if a["ai_genre"] != EXCLUDED_GENRE)
-    print(f"  [AI] 仕分け完了: {len(triaged)}/{len(articles)}件に判定 (うち掲載対象ジャンル{usable}件)")
+    print(f"  [AI] 仕分け完了: {len(triaged)}/{len(safe)}件に判定 (うち掲載対象ジャンル{usable}件)")
     return triaged
 
 
@@ -685,12 +731,13 @@ def select_triage_candidates(articles, max_total=None):
 # ②-b 出来事を数えるための軽いパス (見出し → 英語のevent_key だけ)
 # ---------------------------------------------------------------------------
 def _event_pass_targets(top_articles):
-    """専用パスに回す記事: 英語以外の国別トップの上位。順位の高いものから並べる
-    (予算で打ち切っても、どの国も上位は残るように)。英語版はAIを使わず見出しで束ねるので対象外。"""
+    """専用パスに回す記事: 国別トップの上位。英語以外を先に、順位の高いものから並べる(予算で打ち切っても
+    どの国も上位は残るように。打ち切られた英語版の記事は、見出しの重なりで束ねる)。"""
     targets = [a for a in top_articles
-               if a.get("_rank", 0) < EVENT_PASS_PER_COUNTRY and not str(a.get("_hl", "")).lower().startswith("en")
+               if a.get("_rank", 0) < EVENT_PASS_PER_COUNTRY
                and not _is_sensitive_title(a.get("title", ""))]
-    return sorted(targets, key=lambda a: (a.get("_rank", 0), a.get("_country_label", "")))
+    return sorted(targets, key=lambda a: (str(a.get("_hl", "")).lower().startswith("en"), a.get("_rank", 0),
+                                          a.get("_country_label", "")))
 
 
 def _build_event_key_prompt(batch):
@@ -718,6 +765,7 @@ def key_top_headlines(top_articles, client, token_budget=None):
         system_prompt, user_prompt = _build_event_key_prompt(batch)
         try:
             parsed = client.chat_json(system_prompt, user_prompt, est_output_tokens=len(batch) * 18 + 200,
+                                      max_tokens=len(batch) * 30 + TRIAGE_REASONING_MARGIN,
                                       validator=lambda p: isinstance(p, dict) and isinstance(p.get("keys"), dict))
         except Exception as e:
             print(f"  [SKIP] 出来事パス{n + 1}を諦めて次へ: {type(e).__name__}: {e}")
@@ -729,8 +777,44 @@ def key_top_headlines(top_articles, client, token_budget=None):
                 continue
             if 0 <= i < len(batch):
                 keys[batch[i].get("url")] = _clean_text(key, 120) if isinstance(key, str) else ""
-    print(f"  [EVENT] 専用パス: {len(keys)}/{len(targets)}件にevent_key ({_tokens_used(client) - start}トークン)")
+    print(f"  [EVENT] 専用パス: {len(keys)}/{len(targets)}件を判定、うちevent_keyあり{sum(1 for k in keys.values() if k)}件 "
+          f"({_tokens_used(client) - start}トークン)")
     return keys
+
+
+def _build_canon_prompt(lines):
+    system_prompt = (
+        "ニュースの出来事名(英語の短いkey)の一覧です。[ ]は報じた国のコードです。"
+        "言い回しが違うだけで、現実の同じ一つの出来事を指すものの番号を組にしてください。"
+        "話題・国・人物が同じだけの別の出来事は組にしないこと。迷ったら組にしない。\n"
+        '出力は必ず {"groups": [[0, 5, 9], [2, 7]]} という形のJSONオブジェクトのみ(組が無ければ {"groups": []})。'
+    )
+    return system_prompt, "\n".join(f"{i}. {key} [{','.join(countries[:6])}]" for i, key, countries in lines)
+
+
+def canonicalize_keys(items, client):
+    """[{"key", "countries"}, ...](国数の多い順)から、同じ出来事の番号の組を返す。AIは最大2回呼ぶ。
+    2回目は上位の出来事をもう一度入れて、下位のkeyが上位の出来事に合流できるようにする。"""
+    lines = [(i, it["key"], it["countries"]) for i, it in enumerate(items) if it["key"]]
+    first = lines[:CANON_BATCH_SIZE]
+    rest = lines[CANON_BATCH_SIZE:CANON_BATCH_SIZE * 2]
+    groups = []
+    for batch in [first] + ([first[:CANON_ANCHORS] + rest] if rest else []):
+        if len(batch) < 2 or _past_deadline(RUN_SOFT_DEADLINE_SEC) or not _ai_alive(client):
+            break
+        system_prompt, user_prompt = _build_canon_prompt(batch)
+        try:
+            parsed = client.chat_json(system_prompt, user_prompt, temperature=0.0, est_output_tokens=1200,
+                                      max_tokens=TRIAGE_REASONING_MARGIN + 2000,
+                                      validator=lambda p: isinstance(p, dict) and isinstance(p.get("groups"), list))
+        except Exception as e:
+            print(f"  [SKIP] 出来事の名寄せに失敗(単語の重なりだけで数えます): {type(e).__name__}: {e}")
+            continue
+        sent = {i for i, _, _ in batch}
+        for g in parsed["groups"]:
+            if isinstance(g, list):
+                groups.append([i for i in g if isinstance(i, int) and i in sent])
+    return groups
 
 
 def drop_mirrored_editions(articles):
@@ -782,14 +866,15 @@ def event_input_articles(triaged, top_articles, pass_keys):
 # ---------------------------------------------------------------------------
 # ③ 大事件の判定 (events.py。AIを使わない集計)
 # ---------------------------------------------------------------------------
-def detect_events(triaged, previous_events, now_dt, event_articles=None):
+def detect_events(triaged, previous_events, now_dt, event_articles=None, client=None):
     """国別トップニュースの仕分け結果から大事件を判定し、(イベント一覧, 大事件に含まれる記事URL,
     大事件のevent_key(単語集合)一覧, 大事件の固有名詞の集合) を返す。"""
     top_articles = event_articles if event_articles is not None else [
         a for a in triaged
         if a.get("_source_type") == "top" and a.get("ai_genre") in VALID_GENRES and a.get("ai_event_key")
     ]
-    clusters = ev_mod.detect_big_event_clusters(top_articles)
+    merge_groups = (lambda items: canonicalize_keys(items, client)) if client is not None else None
+    clusters = ev_mod.detect_big_event_clusters(top_articles, merge_groups=merge_groups)
     events = ev_mod.build_events(clusters, previous_events, now_dt, _parse_iso)
 
     member_urls = set()
@@ -887,6 +972,11 @@ def country_pin_limit(country):
     return min(cap, JAPAN_MAX_PINS) if country == JAPAN_COUNTRY_NAME else cap
 
 
+def is_japan_domestic(a):
+    """日本のフィードに載った日本国内の話か。"""
+    return bool(a.get("_japan")) and a.get("ai_country", "") in ("", JAPAN_COUNTRY_NAME)
+
+
 def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, existing_country_counts,
                       new_count=None, existing_titles=(), event_entities=frozenset(), existing_stories=()):
     """ローカル枠の選抜。
@@ -901,7 +991,9 @@ def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, e
       event_keyが同じ出来事、または同じ国で固有名詞と共通語を共有)のものは、点の高いほう(同点は英語フィード・
       event_keyの具体的なもの)を1つだけ残す
     ・補正後の点の高い順に、国別上限(COUNTRY_SHARE_MAX。日本はJAPAN_MAX_PINS)を、既に地図にあるピンも
-      含めて守りながら new_count 件選ぶ。同点は、地図にあるピンが少ない国を優先して国をばらけさせる。"""
+      含めて守りながら new_count 件選ぶ。
+    ・日本のフィードの日本国内の話は、おすすめ度 JAPAN_DOMESTIC_MIN_SCORE 以上だけを減点して扱い、
+      1回に JAPAN_DOMESTIC_MAX_PER_RUN 件まで。同点は、地図にあるピンが少ない国を優先して国をばらけさせる。"""
     new_count = NEW_PINS_PER_RUN if new_count is None else new_count
     stats = {"candidates": 0, "in_event": 0, "in_event_loose": 0, "reported_in_japan": 0, "top_capped": 0}
     candidates = []
@@ -918,6 +1010,8 @@ def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, e
             continue
         if not a.get("_japan") and ev_mod.matches_any_key(tokens, japan_token_sets):
             stats["reported_in_japan"] += 1
+            continue
+        if is_japan_domestic(a) and a.get("ai_score", 0) < JAPAN_DOMESTIC_MIN_SCORE:
             continue
         candidates.append(a)
 
@@ -936,6 +1030,8 @@ def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, e
         score = a.get("ai_score", 3) + LOCAL_SOURCE_SCORE_BONUS.get(a.get("_source_type"), 0.0)
         if a.get("_source_type") != "top" and a.get("ai_genre") in LIFE_GENRES:
             score += LIFE_GENRE_SCORE_BONUS
+        if is_japan_domestic(a):
+            score -= JAPAN_DOMESTIC_PENALTY
         return score
 
     genre_room = {g: max(1, int(new_count * share)) for g, share in GENRE_SHARE_MAX.items()}
@@ -943,6 +1039,7 @@ def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, e
     counts = dict(existing_country_counts)
     picked = []
     top_picked = 0
+    japan_picked = 0
     remaining = candidates
     while remaining and len(picked) < new_count:
         best, best_key = None, None
@@ -952,6 +1049,8 @@ def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, e
             if n >= country_pin_limit(c):
                 continue
             if a.get("_source_type") == "top" and top_picked >= LOCAL_TOP_FEED_MAX_PER_RUN:
+                continue
+            if japan_picked >= JAPAN_DOMESTIC_MAX_PER_RUN and is_japan_domestic(a):
                 continue
             if genre_room.get(a.get("ai_genre"), 1) <= 0:
                 continue
@@ -965,6 +1064,7 @@ def select_local_pins(triaged, event_urls, event_token_sets, japan_token_sets, e
             genre_room[best["ai_genre"]] -= 1
         if best.get("_source_type") == "top":
             top_picked += 1
+        japan_picked += is_japan_domestic(best)
         c = best.get("ai_country", "")
         counts[c] = counts.get(c, 0) + 1
         remaining = [a for a in remaining if a is not best]
@@ -988,7 +1088,7 @@ def count_pins_by_country(items):
 # ---------------------------------------------------------------------------
 # ⑤ 本文要約 (選ばれた記事と大事件の代表記事だけ。本文はAIに渡すだけでJSONには保存しない)
 # ---------------------------------------------------------------------------
-def fetch_pages(urls):
+def fetch_pages(urls, langs=None):
     """URL→article_body.fetch_articleの結果(本文・og:image・理由コード)を、並列で取得して返す。
     1記事1回の取得で、本文要約とog:imageの両方をまかなう。"""
     pages, reason_counts = {}, {}
@@ -996,7 +1096,8 @@ def fetch_pages(urls):
     if not urls:
         return pages
     with concurrent.futures.ThreadPoolExecutor(max_workers=ARTICLE_FETCH_MAX_WORKERS) as executor:
-        futures = {executor.submit(article_body.fetch_article, u, _resolve_google_news_url): u for u in urls}
+        futures = {executor.submit(article_body.fetch_article, u, _resolve_google_news_url,
+                                   (langs or {}).get(u, "")): u for u in urls}
         for future in concurrent.futures.as_completed(futures):
             u = futures[future]
             try:
@@ -1193,7 +1294,7 @@ def plan_summaries(count, tokens_left):
 def attach_summaries_to_articles(selected, client=None, body_limit=None):
     """選ばれた記事のページを取得し、本文から要約・和訳を付ける(ai_title_ja / ai_summary /
     ai_summary_headline_only / _image)。本文自体は保持せず、このあとJSONにも書かない。"""
-    pages = fetch_pages([a.get("url") for a in selected])
+    pages = fetch_pages([a.get("url") for a in selected], {a.get("url"): a.get("_hl", "") for a in selected})
     entries = []
     for a in selected:
         page = pages.get(a.get("url")) or {}
@@ -1243,7 +1344,7 @@ def attach_summaries_to_events(events, client=None):
     if not targets:
         return
     all_urls = [c["url"] for e in targets for c in e["_candidates"]]
-    pages = fetch_pages(all_urls)
+    pages = fetch_pages(all_urls, {c["url"]: c.get("_hl", "") for e in targets for c in e["_candidates"]})
 
     entries = []
     for e in targets:
@@ -1792,6 +1893,8 @@ def _iso_now(dt):
 
 
 def main(client=None):
+    if hasattr(sys.stdout, "reconfigure"):   # GitHub Actionsのログの時刻が、実際に出た時刻になるように
+        sys.stdout.reconfigure(line_buffering=True)
     client = client or get_ai_client()
     if not client.has_providers():
         print("[ERROR] 使えるAIプロバイダがありません(APIキーが設定されていません)。")
@@ -1841,7 +1944,7 @@ def main(client=None):
     pass_keys = key_top_headlines(top_articles, client) if triaged else {}
     event_articles = event_input_articles(triaged, top_articles, pass_keys) if triaged else []
     events, event_urls, event_token_sets, event_entities = detect_events(
-        triaged, previous_events, now_dt, event_articles)
+        triaged, previous_events, now_dt, event_articles, client if triaged else None)
 
     print("=== ⑤ ローカル枠の選抜 ===")
     japan_token_sets = [ev_mod.key_tokens(a.get("ai_event_key")) for a in triaged

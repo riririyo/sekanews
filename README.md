@@ -15,14 +15,14 @@
 ```
 ① 取得        国別トップニュース(約70カ国) + 都市名検索(約95都市) + 面白系RSS/キーワード検索
 ② 見出しの仕分け  AIが見出しだけを見て event_key / 国 / 地名 / ジャンル / おすすめ度 を返す(最大250件。トークン予算あり)
-③ 大事件の判定   国別トップ(各国10本まで)の国数を数える。英語以外は軽いAIパスでevent_key、英語版は見出しの重なりで束ねる
-④ ローカル枠の選抜  日本で報じ済み・大事件に含まれるものを除き、国別上限とジャンル上限を守って新規30件
+③ 大事件の判定   国別トップ(各国10本まで)の国数を数える。軽いAIパスでevent_key(英語以外が先。回らなかった英語版は見出しの重なり)→言い回し違いをAIで名寄せ
+④ ローカル枠の選抜  日本で報じ済み・大事件に含まれるものを除き(日本国内の話はおすすめ度5だけ・1回2件まで)、国別上限とジャンル上限を守って新規30件
 ⑤ 本文要約・和訳  大事件 → 新規ピン → 過去の未翻訳分の修復(最大20件)の順に、ページ本文を読んでAIが日本語要約
 ⑥ 座標変換      Nominatim(1秒1回・キャッシュ利用)。タイムゾーン(tz)は timezonefinder
 ⑦ マージ・出力   前回分(72時間以内)と合わせて news_data.json(items + events)を出力
 ```
 
-ニュース取得には締め切り(`NEWS_FETCH_DEADLINE_SEC`=12分)があり、Google Newsの失敗が続くと一度休みます。
+ニュース取得には締め切り(`NEWS_FETCH_DEADLINE_SEC`=10分)があり、Google Newsの失敗が続くと一度休みます。
 AIにも締め切り(`RUN_SOFT_DEADLINE_SEC` / `RUN_HARD_DEADLINE_SEC`)と予算(`AI_RUN_TOKEN_BUDGET`)があり、超えそうな回は
 本文要約を見出し要約に切り替えます。
 
@@ -79,6 +79,10 @@ AIにも締め切り(`RUN_SOFT_DEADLINE_SEC` / `RUN_HARD_DEADLINE_SEC`)と予算
   **同じモデルで**再試行します(回数に上限 `AI_RATE_LIMIT_MAX_WAITS`)。Retry-Afterがしきい値超、または本文に1日の上限
   (tokens per day / TPD / RPD)とあるとき、404(モデル廃止)、401・403 のモデルだけ、その実行中は「使い切り」扱いにして次へ回します。
   (Groqの毎分の上限の文言にも `billing` のURLが付くので、`billing` では1日の上限と判定しません。)
+- **分散**: 使いたい順のモデルが `AI_SPREAD_WAIT_SEC`(8秒)より長く待つ必要があるときは、空いている別のモデルへ回します。
+  全モデルが詰まっているときだけ、いちばん早く空くモデルを待ちます。モデル別のリクエスト数・トークン数は実行の最後にログに出ます。
+- **仕分けの取りこぼし**: 20件ずつ送り、`max_tokens` を指定します。途中で切れたJSONは書けた分を拾い、返らなかった番号はまとめて1回だけ送り直します。
+- **大事件が0件のとき**: ログの `[CLUSTER]` に、国数の多いまとまり上位12件(国と見出し)が出ます。
 - **ペーシング**: モデルごとの毎分トークン数(`tpm`)の85%を超えそうなら送る前に待ちます。レスポンスヘッダー
   `x-ratelimit-remaining-tokens` / `x-ratelimit-reset-tokens` も見ます。AI呼び出しは1モデルにつき1件ずつ(直列)です。
 - **モデル確認**: 実行の最初に各社の `GET {base_url}/models` を呼び、設定にあるのに一覧に無いモデルは外します(ログに出ます)。
@@ -190,7 +194,7 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
 - **ピンの総数・保持期間**: `MAX_PINS_TOTAL`(300)、`ITEM_MAX_AGE_HOURS`(72)、1回に足す件数 `NEW_PINS_PER_RUN`(30)。
 - **国別の上限**: `COUNTRY_SHARE_MAX`(0.05)、`JAPAN_MAX_PINS`(10)。
 - **出来事のしきい値**: `NOTABLE_EVENT_MIN_COUNTRIES`(4)、`BIG_EVENT_MIN_COUNTRIES`(8)、`BIG_EVENT_MAJOR_COUNTRIES`(12)、`EVENT_KEY_MATCH_JACCARD`(0.6)、`EVENT_TTL_HOURS`(24)。
-- **AIに回す見出し数・予算**: `MAX_TRIAGE_PER_RUN`(250)、`TRIAGE_BATCH_SIZE`(35)、`TOP_TRIAGE_PER_COUNTRY`(5)、`AI_TRIAGE_TOKEN_BUDGET`(仕分けの上限)、`AI_RUN_TOKEN_BUDGET`(1回の上限。超えそうなら要約を軽くする)、`EVENT_PASS_TOKEN_BUDGET`、`REPAIR_MAX_PER_RUN`(20)。1回あたり最大約15万トークンの想定(実際の量はログの `[BUDGET]` で確認)。
+- **AIに回す見出し数・予算**: `MAX_TRIAGE_PER_RUN`(250)、`TRIAGE_BATCH_SIZE`(20)、`TOP_TRIAGE_PER_COUNTRY`(5)、`AI_TRIAGE_TOKEN_BUDGET`(仕分けの上限)、`AI_RUN_TOKEN_BUDGET`(1回の上限。超えそうなら要約を軽くする)、`EVENT_PASS_TOKEN_BUDGET`、`REPAIR_MAX_PER_RUN`(20)。1回あたり最大約15万トークンの想定(実際の量はログの `[BUDGET]` で確認)。
 - **ローカル枠の質**: `LOCAL_SOURCE_SCORE_BONUS`、`LOCAL_TOP_FEED_MAX_PER_RUN`。
 - **取得元**: `NEWS_COUNTRIES`(国別トップ)、`LOCAL_CITIES`(都市検索)、`ENABLE_TOP_FEEDS` / `ENABLE_LOCAL_CITY_FEEDS`、面白系の `FUNNY_*`。
 - **ジャンルと色**: `VALID_GENRES` / `GENRE_COLORS` / `GENRE_MIGRATION`。

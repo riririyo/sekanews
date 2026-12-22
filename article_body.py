@@ -35,8 +35,27 @@ BROWSER_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    )
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate",   # brは展開できる保証が無いので頼まない
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
 }
+
+
+def headers_for(lang=""):
+    """フィードの言語(例 "ja" "es-419" "pt-BR")に合わせたAccept-Languageを付けたヘッダー。"""
+    headers = dict(BROWSER_HEADERS)
+    lang = (lang or "").strip()
+    if lang and lang.lower() != "en-us":
+        base = lang.split("-")[0]
+        parts = [lang] + ([f"{base};q=0.9"] if base != lang else []) + (["en;q=0.7"] if base != "en" else [])
+        headers["Accept-Language"] = ",".join(parts)
+    return headers
 
 # og:image(SNSシェア用画像)のURLを抜き出す正規表現。属性の順番が逆のサイトにも対応する。
 _OG_IMAGE_PATTERNS = [
@@ -154,7 +173,7 @@ def _decode_html(raw, content_type):
 # ---------------------------------------------------------------------------
 # 記事ページの取得
 # ---------------------------------------------------------------------------
-def fetch_article(url, resolver=None):
+def fetch_article(url, resolver=None, lang=""):
     """記事のページを1回取得して、本文とog:imageを返す。
     戻り値: {"body": 本文(取れなければ""), "image": og:imageのURL or None, "reason": 理由コード}
     reason は診断用("ok" / "no_body" / "gnews_resolve_failed" / "http_403" / "timeout" など)。
@@ -173,7 +192,7 @@ def fetch_article(url, resolver=None):
 
     try:
         resp = requests.get(
-            target_url, timeout=ARTICLE_FETCH_TIMEOUT_SEC, headers=BROWSER_HEADERS,
+            target_url, timeout=ARTICLE_FETCH_TIMEOUT_SEC, headers=headers_for(lang),
             allow_redirects=True, stream=True,
         )
         if resp.status_code != 200:

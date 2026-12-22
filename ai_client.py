@@ -13,6 +13,8 @@ OpenAI互換のチャットAPIを「プロバイダ×モデル」の順に試す
 - 送る前のペーシング: モデルごとの毎分トークン数(config の tpm)と、レスポンスヘッダー
   x-ratelimit-remaining-tokens / x-ratelimit-reset-tokens をもとに、上限を超えそうなら先に待つ。
   呼び出しは1モデルにつき1件ずつ(直列。ロックで保証)。
+- 分散: 使いたい順(config の並び)のモデルが毎分の上限のために AI_SPREAD_WAIT_SEC 秒より長く待つ必要があるときは、
+  今すぐ送れる別のモデルへ回す。全モデルが詰まっているときだけ、いちばん早く空くモデルを待つ。
 - 実行の最初に discover_models() で GET {base_url}/models を取り、一覧に無いモデルを外す。
 - JSONで返させる。response_format(json_object)が使えないプロバイダ・モデルでは、
   それ無しで呼び直し、本文からJSONを取り出す(extract_json)。形式のおかしい応答は捨てる。
@@ -157,6 +159,8 @@ class AIClient:
         self._slot_locks = {}            # (provider名, model) -> Lock(1モデルにつき1件ずつ呼ぶため)
         self._pace_state = {}            # (provider名, model) -> ペーシング用の状態
         self.usage = {}                  # provider名 -> {"calls", "prompt", "completion", "total"}
+        self.model_usage = {}            # "provider/model" -> {"requests", "r429", "prompt", "completion", "total"}
+        self.spread_wait = config.AI_SPREAD_WAIT_SEC
 
         # キーがあるプロバイダだけを「スロット(順序付きのprovider×model)」にする
         self._slots = []
@@ -262,13 +266,24 @@ class AIClient:
             p = int(usage.get("prompt_tokens") or 0)
             c = int(usage.get("completion_tokens") or 0)
             total = int(usage.get("total_tokens") or (p + c))
+            m = self._model_tally(slot)
+            m["prompt"] += p
+            m["completion"] += c
+            m["total"] += total
             u["prompt"] += p
             u["completion"] += c
             u["total"] += total
         return total
 
+    def _model_tally(self, slot):
+        return self.model_usage.setdefault(f"{slot['name']}/{slot['model']}",
+                                           {"requests": 0, "r429": 0, "prompt": 0, "completion": 0, "total": 0})
+
     def log_usage(self):
-        """プロバイダ別のトークン使用量をログに出す(キー等は出さない)。"""
+        """モデル別のリクエスト数・トークン数と、プロバイダ別の合計をログに出す(キー等は出さない)。"""
+        for name, m in self.model_usage.items():
+            print(f"  [AI-USAGE] モデル {name}: リクエスト{m['requests']}回(うち429が{m['r429']}回) / "
+                  f"入力{m['prompt']} + 出力{m['completion']} = {m['total']}トークン")
         if not self.usage:
             print("  [AI-USAGE] トークン使用量の記録なし")
             return
@@ -284,7 +299,8 @@ class AIClient:
             return self._slot_locks.setdefault(key, threading.Lock())
 
     def _state(self, key):
-        return self._pace_state.setdefault(key, {"window": [], "hdr_remaining": None, "hdr_reset_at": 0.0})
+        return self._pace_state.setdefault(
+            key, {"window": [], "hdr_remaining": None, "hdr_reset_at": 0.0, "busy_until": 0.0})
 
     def _tpm(self, slot):
         return (slot["provider"].get("tpm") or {}).get(slot["model"])
@@ -296,13 +312,14 @@ class AIClient:
         st["window"] = [e for e in st["window"] if e[0] > horizon]
         if st["hdr_reset_at"] <= self._clock() + waited:
             st["hdr_remaining"] = None
+        if st["busy_until"] <= self._clock() + waited:
+            st["busy_until"] = 0.0
 
-    def _pace(self, slot, need):
-        """このモデルの毎分トークン数の上限を超えそうなら、超えない時点まで待つ(1回の待ちに上限あり)。"""
-        key = (slot["name"], slot["model"])
-        st = self._state(key)
+    def _wait_needed(self, slot, need):
+        """このモデルに need トークンのリクエストを送れるようになるまでの秒数(今すぐ送れるなら0)。"""
+        st = self._state((slot["name"], slot["model"]))
         now = self._clock()
-        wait = 0.0
+        wait = max(0.0, st["busy_until"] - now)   # 429で言われた待ち時間
 
         tpm = self._tpm(slot)
         if tpm:
@@ -322,7 +339,22 @@ class AIClient:
         remaining = st["hdr_remaining"]
         if remaining is not None and st["hdr_reset_at"] > now and remaining < need:
             wait = max(wait, st["hdr_reset_at"] - now)
+        return wait
 
+    def _pick(self, candidates, need):
+        """使いたい順で、ほとんど待たずに送れる最初のモデル。どれも詰まっていれば、いちばん早く空くもの。"""
+        waits = []
+        for slot in candidates:
+            wait = self._wait_needed(slot, need)
+            if wait <= self.spread_wait:
+                return slot
+            waits.append(wait)
+        return candidates[waits.index(min(waits))]
+
+    def _pace(self, slot, need):
+        """このモデルの毎分トークン数の上限を超えそうなら、超えない時点まで待つ(1回の待ちに上限あり)。"""
+        st = self._state((slot["name"], slot["model"]))
+        wait = self._wait_needed(slot, need)
         if wait > 0.05:
             wait = min(wait + 0.5, config.AI_MAX_PACING_WAIT_SEC)
             print(f"  [AI] {slot['name']}/{slot['model']} 毎分のトークン上限を超えないよう {wait:.0f}秒待ってから送ります")
@@ -342,7 +374,7 @@ class AIClient:
             st["hdr_reset_at"] = self._clock() + reset
 
     # --- 1つのモデルに対する呼び出し ---
-    def _call_slot(self, slot, messages, temperature, validator, est_tokens):
+    def _call_slot(self, slot, messages, opts):
         """1つのprovider×modelに対して、必要なら再試行しながら呼ぶ(1モデルにつき同時に1件だけ)。
         成功したらパース済みJSONを返す。このモデルを諦める場合は例外
         (_SlotExhausted: 使い切り / _SlotFailed: 今回は失敗だが使い切りではない)を投げる。"""
@@ -350,9 +382,14 @@ class AIClient:
         with self._slot_lock(key):
             if key in self._exhausted:
                 raise _SlotExhausted("他の呼び出しで使い切り扱いになりました")
-            return self._call_slot_locked(slot, key, messages, temperature, validator, est_tokens)
+            return self._call_slot_locked(slot, key, messages, opts)
 
-    def _call_slot_locked(self, slot, key, messages, temperature, validator, est_tokens):
+    def _call_slot_locked(self, slot, key, messages, opts):
+        temperature, validator, salvage = opts["temperature"], opts["validator"], opts["salvage"]
+        est_tokens, others = opts["est_tokens"], opts["others"]
+        max_tokens = opts["max_tokens"]
+        if max_tokens and self._tpm(slot):   # 入力+出力の上限が毎分の枠を超えると、Groqは受け付けない
+            max_tokens = max(512, min(max_tokens, self._tpm(slot) - opts["est_input"] - 200))
         url = slot["provider"]["base_url"].rstrip("/") + "/chat/completions"
         headers = {"Authorization": f"Bearer {slot['key']}", "Content-Type": "application/json"}
         last_err = "不明なエラー"
@@ -363,12 +400,15 @@ class AIClient:
         while True:
             payload = {"model": slot["model"], "messages": messages, "temperature": temperature}
             payload.update(self._model_options(slot))
+            if max_tokens:
+                payload["max_tokens"] = int(max_tokens)
             if key not in self._no_response_format:
                 payload["response_format"] = {"type": "json_object"}
 
             self._pace(slot, est_tokens)
             entry = [self._clock(), est_tokens]   # 毎分の枠に数える記録(成功したら実際のトークン数に直す)
             st["window"].append(entry)
+            self._model_tally(slot)["requests"] += 1
             try:
                 resp = self._post(url, headers=headers, json=payload, timeout=self.timeout)
             except Exception as e:  # 通信エラー・タイムアウト(Authorizationはログに出さない)
@@ -389,6 +429,7 @@ class AIClient:
 
             if status == 429:
                 st["window"].remove(entry)  # 受け付けられなかったので、枠には数えない
+                self._model_tally(slot)["r429"] += 1
                 retry_after = _header(resp, "Retry-After")
                 wait = parse_duration(retry_after)
                 if wait is None:  # ヘッダーが無ければ本文の "Please try again in 1.5s" を読む
@@ -404,6 +445,10 @@ class AIClient:
                     break
                 base = wait if wait is not None else min(2 ** (rate_waits + 1), 30)
                 wait = max(base, 1.0) + self._jitter()
+                st["busy_until"] = self._clock() + wait
+                if wait > self.spread_wait and any(self._wait_needed(o, est_tokens) <= self.spread_wait for o in others):
+                    print(f"  [AI] {slot['name']}/{slot['model']} レート制限(429) -> 待たずに別のモデルへ回します")
+                    raise _SlotBusy(last_err)
                 rate_waits += 1
                 print(f"  [WARN] {slot['name']}/{slot['model']} レート制限(429) -> {wait:.0f}秒待って同じモデルで再試行"
                       f"({rate_waits}/{self.max_rate_waits})")
@@ -417,6 +462,9 @@ class AIClient:
             if status == 400:
                 if _MODEL_GONE_PATTERNS.search(body_text):
                     raise _SlotExhausted("HTTP 400 (モデル廃止の可能性)")
+                partial = self._salvage_failed_generation(resp, salvage)
+                if partial is not None:
+                    return partial
                 if key not in self._no_response_format and _NO_RESPONSE_FORMAT_PATTERNS.search(body_text):
                     self._no_response_format.add(key)
                     print(f"  [INFO] {slot['name']}/{slot['model']} は response_format 非対応のため外して再試行します")
@@ -437,10 +485,19 @@ class AIClient:
                 actual = self._record_usage(slot, data)
                 if actual:
                     entry[1] = actual
-                content = data["choices"][0]["message"]["content"]
-                parsed = extract_json(content)
-                if validator is not None and not validator(parsed):
-                    raise ValueError("想定外の形式です")
+                choice = data["choices"][0]
+                content = choice["message"]["content"]
+                if choice.get("finish_reason") == "length":
+                    print(f"  [WARN] {slot['name']}/{slot['model']} 応答が出力の上限で打ち切られました"
+                          f"(max_tokens={payload.get('max_tokens', '既定')})")
+                try:
+                    parsed = extract_json(content)
+                    if validator is not None and not validator(parsed):
+                        raise ValueError("想定外の形式です")
+                except ValueError:
+                    parsed = salvage(content or "") if salvage else None
+                    if parsed is None:
+                        raise
                 return parsed
             except Exception as e:  # 壊れたJSON・想定外の形式の応答は捨てて再試行
                 last_err = f"応答の形式エラー: {type(e).__name__}: {_truncate(self._redact(e))}"
@@ -452,37 +509,69 @@ class AIClient:
 
         raise _SlotFailed(last_err)
 
+    @staticmethod
+    def _salvage_failed_generation(resp, salvage):
+        """GroqのJSONモードは、出力が途中で切れると400を返し、書きかけを error.failed_generation に入れる。"""
+        if salvage is None:
+            return None
+        try:
+            return salvage(resp.json()["error"]["failed_generation"])
+        except Exception:
+            return None
+
     def _backoff(self, slot, attempt, err):
         wait = min(2 ** (attempt + 1), 30)
         print(f"  [WARN] {slot['name']}/{slot['model']} 呼び出し失敗(試行{attempt + 1}): {err} -> {wait}秒待って再試行")
         self._sleep(wait)
 
     # --- 公開API ---
-    def chat_json(self, system_prompt, user_prompt, temperature=0.3, validator=None, est_output_tokens=None):
-        """JSONを返させるチャット呼び出し。使えるモデルを順に試し、最初に成功した結果(パース済み)を返す。
-        validator(parsed)がFalseを返す応答は不正として捨てる。全滅したら AIUnavailableError。
-        est_output_tokens: 返答のトークン数の見積もり(毎分の上限に対するペーシングに使う)。"""
+    def chat_json(self, system_prompt, user_prompt, temperature=0.3, validator=None, est_output_tokens=None,
+                  max_tokens=None, salvage=None):
+        """JSONを返させるチャット呼び出し。使いたい順のモデルから、毎分の上限に余裕があるものを選んで呼び、
+        最初に成功した結果(パース済み)を返す。validator(parsed)がFalseを返す応答は不正として捨てる。
+        全滅したら AIUnavailableError。
+        est_output_tokens: 返答のトークン数の見積もり(毎分の上限に対するペーシングに使う)。
+        max_tokens: 出力の上限(gpt-ossは考える分もここに数えられる)。
+        salvage(text): 壊れた・途中で切れた応答から使える部分を取り出す関数(無ければNoneを返す)。"""
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
         out_tokens = config.AI_DEFAULT_OUTPUT_TOKENS if est_output_tokens is None else est_output_tokens
-        est_tokens = int((len(system_prompt) + len(user_prompt)) / config.AI_CHARS_PER_TOKEN) + int(out_tokens)
+        est_input = int((len(system_prompt) + len(user_prompt)) / config.AI_CHARS_PER_TOKEN)
+        opts = {"temperature": temperature, "validator": validator, "salvage": salvage, "max_tokens": max_tokens,
+                "est_input": est_input, "est_tokens": est_input + int(out_tokens)}
         errors = []
         slots = self.available_slots()
         if not slots:
             raise AIUnavailableError("使えるAIモデルがありません(キー未設定、または全モデルがこの実行中に使い切り)")
-        for slot in slots:
-            if (slot["name"], slot["model"]) in self._exhausted:
-                continue
+        tried, busy = set(), {}
+        while True:
+            candidates = [s for s in slots if (s["name"], s["model"]) not in self._exhausted
+                          and (s["name"], s["model"]) not in tried]
+            if not candidates:
+                break
+            slot = self._pick(candidates, opts["est_tokens"])
+            key = (slot["name"], slot["model"])
+            opts["others"] = [s for s in candidates if s is not slot]
             try:
-                return self._call_slot(slot, messages, temperature, validator, est_tokens)
+                return self._call_slot(slot, messages, opts)
+            except _SlotBusy as e:   # 429。空いている別のモデルを先に使う(空いたら戻ってこられる)
+                busy[key] = busy.get(key, 0) + 1
+                if busy[key] > self.max_rate_waits:
+                    tried.add(key)
+                    errors.append(f"{slot['name']}/{slot['model']}: {e}")
             except _SlotExhausted as e:
                 self.mark_exhausted(slot, str(e))
                 errors.append(f"{slot['name']}/{slot['model']}: {e}")
             except _SlotFailed as e:
+                tried.add(key)
                 errors.append(f"{slot['name']}/{slot['model']}: {e}")
         raise AIUnavailableError("全モデルで失敗: " + " | ".join(errors[-4:]))
+
+
+class _SlotBusy(Exception):
+    """このモデルは毎分の上限で今は詰まっている(別のモデルが空いている)。"""
 
 
 class _SlotExhausted(Exception):
