@@ -1,7 +1,8 @@
 // -*- coding: utf-8 -*-
-// index.html のインラインJSを、最小限のDOM/Leafletの代用品の中で実行して、
-// news_data.json(サンプル)から出来事の帯・円・シート・絞り込み・詳細が論理的に組み立つことを確かめる。
+// index.html のインラインJSを、最小限のDOM/MapLibreの代用品の中で実行して、
+// news_data.json(サンプル)から街カード・出来事・一覧・詳細・絞り込み・検索が論理的に組み立つことを確かめる。
 // ブラウザ・jsdomなしで動く(node標準のvmだけ)。実行: node tests/frontend_check.js
+// 見た目と指の操作は tests/test_layout_browser.py(Playwright)で確かめる。
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -11,414 +12,410 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const mainScript = scripts[scripts.length - 1];
+const css = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
 const sample = JSON.parse(fs.readFileSync(path.join(root, 'news_data.json'), 'utf8'));
+const clone = x => JSON.parse(JSON.stringify(x));
 
 function makeEl(id) {
   const classes = new Set();
-  const el = {
-    id, innerHTML: '', textContent: '', style: { setProperty() {} }, value: '', _attrs: {}, dataset: {}, offsetHeight: 0, scrollTop: 0, className: '',
+  const listeners = {};
+  const children = {};
+  return {
+    id, innerHTML: '', textContent: '', value: '', hidden: false, disabled: false, title: '', type: '', className: '',
+    offsetHeight: 0, offsetTop: 0, offsetWidth: 0, offsetLeft: 0, clientWidth: 390, clientHeight: 844, scrollTop: 0,
+    style: { setProperty() {}, cssText: '', transform: '' }, dataset: {}, _attrs: {}, listeners,
     classList: {
       add: (...c) => c.forEach(x => classes.add(x)),
       remove: (...c) => c.forEach(x => classes.delete(x)),
       toggle: (c, f) => { const on = f === undefined ? !classes.has(c) : !!f; on ? classes.add(c) : classes.delete(c); return on; },
       contains: c => classes.has(c),
     },
-    setAttribute(k, v) { this._attrs[k] = v; },
-    getAttribute(k) { return this._attrs[k]; },
-    addEventListener() {}, appendChild() {}, remove() {}, focus() {},
-    querySelector() { return makeEl('q'); }, querySelectorAll() { return []; }, closest() { return null; },
-    getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0 }; },
+    setAttribute(k, v) { this._attrs[k] = String(v); },
+    getAttribute(k) { return k in this._attrs ? this._attrs[k] : null; },
+    addEventListener(t, fn) { (listeners[t] = listeners[t] || []).push(fn); },
+    removeEventListener() {}, appendChild() {}, remove() {}, focus() {}, blur() {}, setPointerCapture() {},
+    querySelector(s) { return (children[s] = children[s] || makeEl(s)); }, querySelectorAll() { return []; }, closest() { return null; },
+    getBoundingClientRect() { return { top: 0, left: 0, width: 390, height: 844 }; },
   };
-  return el;
 }
 
-function makeContext(payload, opts = {}) {
-  const els = {};
-  const getEl = id => (els[id] = els[id] || makeEl(id));
-  const rec = { eventMarkers: [], pinMarkers: [], flyTo: [], panes: [], clusterAdds: 0 };
-
-  const L = {
-    map() {
-      const m = {
-        setView() { return m; }, on() {}, getBounds: () => ({ contains: () => true }), getZoom: () => 3,
-        flyTo: (...a) => rec.flyTo.push(a), removeLayer() {}, addLayer() {}, invalidateSize() {}, fitBounds(...a) { rec.fit = a; },
-        createPane: n => rec.panes.push(n), getPane: () => ({ style: {} }),
-        latLngToContainerPoint: () => ({ x: 0, y: 0 }),
-      };
-      return m;
-    },
-    control: { zoom: () => ({ addTo() {} }) },
-    tileLayer: () => ({ addTo() {} }),
-    markerClusterGroup: () => ({ on() {}, addLayers(ms) { rec.clusterAdds += ms.length; } }),
-    circleMarker(latlng, opts) {
-      const mk = { latlng, options: opts, on() {}, bindTooltip(h) { mk.tooltip = h; } };
-      rec.pinMarkers.push(mk); return mk;
-    },
-    divIcon: o => o,
-    marker(latlng, opts) {
-      const mk = { latlng, options: opts, handlers: {}, on(ev, fn) { mk.handlers[ev] = fn; }, bindTooltip(h) { mk.tooltip = h; }, getElement: () => makeEl('m') };
-      rec.eventMarkers.push(mk); return mk;
-    },
-    layerGroup() { const g = { layers: [], addLayer(l) { g.layers.push(l); }, addTo() { return g; } }; return g; },
-  };
-
-  const store = {};
-  const ctx = {
-    L, console, URL, encodeURIComponent, decodeURIComponent, Date, Math, JSON, Set, Map, Array, Object, String, Number, Promise, isFinite, parseInt,
-    document: {
-      getElementById: getEl, querySelector: () => null, querySelectorAll: () => [],
-      createElement: () => makeEl('c'), addEventListener() {},
-      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null,
-    },
-    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
-    location: { origin: 'https://sekanews.test', pathname: '/', hash: '', href: 'https://sekanews.test/' },
-    navigator: { clipboard: { writeText: () => Promise.resolve() } },
-    fetch: async () => ({ ok: true, json: async () => payload }),
-    setTimeout: fn => { fn(); return 0; }, setInterval: () => 0,
-    requestAnimationFrame: fn => { fn(0); return 0; }, performance: { now: () => 0 },
-    gtag() {}, tailwind: {}, addEventListener() {}, innerHeight: 844,
-    matchMedia: () => ({ matches: !!opts.desktop }),
-  };
-  ctx.window = ctx;
-  vm.createContext(ctx);
-  return { ctx, els, getEl, rec };
+function fakeMapLibre(rec) {
+  class Map {
+    constructor(options) {
+      rec.mapOptions = options;
+      this.handlers = {}; this.center = { lng: options.center[0], lat: options.center[1] }; this.zoom = options.zoom;
+      this.container = makeEl('canvas-container'); this.canvas = makeEl('canvas'); rec.map = this;
+    }
+    on(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); }
+    once(type, fn) { this.on(type, fn); }
+    fire(type, e = {}) { (this.handlers[type] || []).forEach(fn => fn(e)); }
+    getCanvasContainer() { return this.container; }
+    getCanvas() { return this.canvas; }
+    addSource(id, src) { rec.sourceData = src.data; }
+    addLayer(l) { rec.layers.push(l.id); }
+    getLayer() { return null; }
+    setPaintProperty() {}
+    setFeatureState(t, s) { if (s.sel) rec.selected = t.id; }
+    removeFeatureState() {}
+    getSource() { return { setData: d => { rec.sourceData = d; } }; }
+    getCenter() { return { ...this.center }; }
+    getZoom() { return this.zoom; }
+    project(p) { const lng = p.lng ?? p[0], lat = p.lat ?? p[1]; return { x: 195 + (lng - this.center.lng) * 4, y: 400 - (lat - this.center.lat) * 4 }; }
+    jumpTo(o) { this.center = { lng: o.center[0], lat: o.center[1] }; if (o.zoom !== undefined) this.zoom = o.zoom; rec.jumps.push(o); }
+    easeTo() {} setPadding() {} resize() {} zoomIn() {} zoomOut() {}
+    isMoving() { return false; }
+    queryRenderedFeatures() { return rec.hitFeatures; }
+  }
+  class Marker {
+    constructor(o) { this.el = o.element; }
+    setLngLat(p) { this.lngLat = { lng: p[0], lat: p[1] }; return this; }
+    getLngLat() { return this.lngLat; }
+    getElement() { return this.el; }
+    addTo() { rec.markers.push(this); return this; }
+    remove() { rec.markers.splice(rec.markers.indexOf(this), 1); }
+  }
+  return { Map, Marker };
 }
 
 async function load(payload, opts = {}) {
-  const h = makeContext(payload, opts);
-  vm.runInContext(mainScript, h.ctx);
+  const els = {};
+  const getEl = id => (els[id] = els[id] || makeEl(id));
+  const rec = { markers: [], layers: [], jumps: [], hitFeatures: [], history: [], sourceData: null, selected: null, map: null, fetches: [] };
+  const store = { sekanews_seen: '1', ...(opts.store || {}) };
+  const location = { origin: 'https://sekanews.test', pathname: '/', search: '', hash: opts.hash || '', href: 'https://sekanews.test/', reload() {} };
+  const setHash = url => { if (typeof url === 'string') location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; };
+  let clock = 0;
+  const ctx = {
+    console, URL, Intl, encodeURIComponent, decodeURIComponent, Date, Math, JSON, Set, Map, Array, Object, String, Number, Promise, RegExp, isFinite, isNaN, parseInt,
+    document: {
+      getElementById: getEl, querySelector: () => null, querySelectorAll: () => [],
+      createElement: () => makeEl('created'), addEventListener() {},
+      documentElement: makeEl('html'), body: makeEl('body'), activeElement: null, hidden: false,
+    },
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
+    location,
+    history: {
+      pushState: (s, t, url) => { rec.history.push(['push', url]); setHash(url); },
+      replaceState: (s, t, url) => { rec.history.push(['replace', url]); setHash(url); },
+      back: () => { rec.history.push(['back']); location.hash = ''; },
+    },
+    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    fetch: async url => { rec.fetches.push(url); if (opts.failFetch) throw new Error('offline'); return { ok: true, json: async () => clone(payload) }; },
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
+    requestAnimationFrame: fn => { clock += 100000; fn(clock); return 0; }, cancelAnimationFrame() {},
+    addEventListener() {}, innerWidth: opts.desktop ? 1440 : 390, innerHeight: 844,
+    matchMedia: q => ({ matches: !!opts.desktop && /min-width/.test(q), addEventListener() {} }),
+    gtag() {},
+  };
+  ctx.window = ctx;
+  if (!opts.noMap) ctx.maplibregl = fakeMapLibre(rec);
+  vm.createContext(ctx);
+  vm.runInContext(mainScript, ctx);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  h.ev = expr => vm.runInContext(expr, h.ctx);
+  if (rec.map) rec.map.fire('load');
+  const h = { ctx, els, getEl, rec, store, location };
+  h.ev = expr => vm.runInContext(expr, ctx);
+  h.act = (name, dataset = {}) => { ctx.__el = { dataset }; return vm.runInContext(`actions[${JSON.stringify(name)}](__el)`, ctx); };
+  h.html = id => getEl(id).innerHTML;
+  // 画面のどこかに書き込まれた文字列(HTML・吹き出し・マーカーの属性)を全部つなげる
+  h.allHtml = () => Object.values(els).map(e => e.innerHTML).join('\n') + rec.markers.map(m => m.el.innerHTML).join('\n');
   return h;
 }
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
-const chipCount = html => html.split('class="event-chip ').length - 1;
+const count = (s, part) => s.split(part).length - 1;
 
-test('サンプルJSON: 出来事は段階順(特大→大事件→注目)、円は eventPane に段階ごとの大きさで描かれる', async () => {
+const iso = hoursAgo => new Date(Date.now() - hoursAgo * 3600000).toISOString();
+function item(i, over = {}) {
+  return {
+    id: i, title: `テストの記事${i}`, originalTitle: `test story ${i}`, url: `https://news.example/${i}`,
+    location: { lat: -40 + i * 13, lng: -150 + i * 37, name: `Town${i}, Land` }, country: `国${i}`, region: '中南米',
+    category: '暮らし', score: 3, sourceName: 'example.com', aiSummary: '一番大事なこと。その次の説明。', aiSummaryIsHeadlineOnly: false,
+    publishedAt: iso(i), firstSeenAt: iso(i), imageUrl: null, ...over,
+  };
+}
+const payload = (items, events = []) => ({ generated_at: iso(0), items, events });
+function event(id, countries, over = {}) {
+  return {
+    id, eventKey: `Event ${id} happened`, title: `出来事${id}`, summary: '要点。続き。', summaryIsHeadlineOnly: false,
+    location: { lat: 10, lng: 20, name: 'Cairo' }, countriesCount: countries, sourcesCount: countries + 1,
+    countries: Array.from({ length: countries }, (_, i) => `国${i}`), rising: false,
+    articles: [{ title: `関連記事${id}`, url: `https://news.example/ev/${id}`, sourceName: 's', country: '国0' }], ...over,
+  };
+}
+
+test('サンプルJSON: 街の点が地図に載り、1位の街のカードと「次の街」が出る', async () => {
   const h = await load(sample);
-  assert.strictEqual(h.ev('eventsData.length'), 3);
-  assert.deepStrictEqual(Array.from(h.ev('eventsData.map(e => e.tier)')), ['major', 'big', 'notable']);
-  const strip = h.getEl('event-strip');
-  assert.ok(strip.classList.contains('on'));
-  const list = h.getEl('event-strip-list').innerHTML;
-  assert.strictEqual(chipCount(list), 3);
-  assert.ok(list.indexOf('13カ国') < list.indexOf('9カ国') && list.indexOf('9カ国') < list.indexOf('5カ国'), '段階順');
-  assert.ok(list.includes('>特大<') && list.includes('>大事件<') && list.includes('>注目<'), '段階のラベルが見える');
-  assert.ok(list.includes('急上昇'));
-  assert.deepStrictEqual(h.rec.panes, ['eventPane']);
-  assert.strictEqual(h.rec.eventMarkers.length, 3);
-  const sizes = h.rec.eventMarkers.map(m => m.options.icon.iconSize[0]);
-  assert.ok(sizes[0] > sizes[1] && sizes[1] > sizes[2], '特大 > 大事件 > 注目: ' + sizes);
-  assert.ok(sizes[0] <= 132 && sizes[1] >= 44 && sizes[2] >= 44 && sizes[2] <= 72, 'スマホで画面を覆わない大きさ: ' + sizes);
-  const htmls = h.rec.eventMarkers.map(m => m.options.icon.html);
-  assert.ok(htmls[0].includes('event-major') && !htmls[1].includes('event-major') && !htmls[1].includes('event-notable'));
-  assert.ok(htmls[2].includes('event-notable'), '注目は控えめなスタイル');
-  assert.strictEqual((htmls[2].match(/event-ring/g) || []).length, 1, '注目のリングは1本');
-  assert.strictEqual((htmls[1].match(/class="event-ring/g) || []).length, 2);
-  assert.strictEqual(h.rec.eventMarkers[0].options.pane, 'eventPane');
-  assert.strictEqual(h.rec.pinMarkers.length, sample.items.length);
+  const n = h.ev('state.cities.length');
+  assert.ok(n > 5);
+  assert.strictEqual(h.rec.sourceData.features.length, n);
+  assert.deepStrictEqual(h.rec.layers.sort(), ['cityname', 'dots', 'glow', 'ring']);
+  assert.strictEqual(h.rec.selected, 0);
+  const card = h.html('card-body');
+  assert.ok(card.includes(h.ev('escapeHtml(state.cities[0].ja)')) && card.includes(h.ev('escapeHtml(state.cities[0].top.title)')));
+  assert.strictEqual(h.getEl('next-name').textContent, h.ev('state.cities[1].ja'));
 });
 
-test('帯をタップ: その場所へ移動して詳細(国数・媒体数・国の一覧・関連記事)を開く', async () => {
+test('次の街・前の街: 地球儀が回って選択が移り、一周して戻る', async () => {
   const h = await load(sample);
-  h.ev('goToEvent(0)');
-  assert.strictEqual(h.rec.flyTo.length, 1);
-  assert.deepStrictEqual(Array.from(h.rec.flyTo[0][0]), [26.57, 56.25]);
-  const side = h.getEl('detail-content').innerHTML;
-  assert.ok(side.includes('13カ国・41媒体が報道'));
-  assert.ok(side.includes('特大'));
-  assert.ok(side.includes('報じている国') && side.includes('関連記事'));
-  assert.ok(side.includes('Reuters') && side.includes('アメリカ'), '関連記事に媒体名と国');
-  assert.ok(side.includes('href="https://example.com/events/hormuz-1"') && side.includes('rel="noopener noreferrer"'));
-  assert.ok(/<\/i> 要約\s*<\/h3>/.test(side), '本文ベースは「要約」');
-  assert.ok(!side.includes('見出しからの推測</h3>'));
-  const j = h.ev('eventsData.findIndex(e => e.countriesCount === 9)');
-  h.ev(`openEvent(${j}, false)`);
-  assert.ok(/見出しからの推測\s*<\/h3>/.test(h.getEl('detail-content').innerHTML));
-  assert.strictEqual(h.rec.flyTo.length, 1, 'fly=falseなら移動しない');
-  h.ev('openEvent(2, false)');
-  assert.ok(h.getEl('detail-content').innerHTML.includes('>注目<'));
-  assert.ok(h.getEl('detail').classList.contains('open'));
-  h.ev('closeDetail()');
-  assert.ok(!h.getEl('detail').classList.contains('open'));
+  const n = h.ev('state.cities.length'), first = h.ev('state.cityKey');
+  const seen = new Set([first]);
+  for (let i = 0; i < n; i++) {
+    h.act('next');
+    seen.add(h.ev('state.cityKey'));
+    const c = h.ev('selectedCity()');
+    assert.ok(Math.abs(h.rec.map.center.lng - c.lng) % 360 < 0.01, '選んだ街が地図の中心に来る');
+    assert.strictEqual(h.rec.selected, h.ev('cityIndex(state.cityKey)'));
+  }
+  assert.strictEqual(seen.size, n);
+  assert.strictEqual(h.ev('state.cityKey'), first);
+  h.act('prev');
+  assert.strictEqual(h.ev('cityIndex(state.cityKey)'), n - 1);
 });
 
-test('ピンの詳細: 本文ベースは「要約」、見出しのみは「見出しからの推測」。AI表記・急上昇は出さない', async () => {
-  const h = await load(sample);
-  const bodyBased = sample.items.find(x => x.aiSummaryIsHeadlineOnly === false);
-  const headlineOnly = sample.items.find(x => x.aiSummaryIsHeadlineOnly === true);
-  h.ev(`openSidebar(newsData.find(n => n.id === ${bodyBased.id}))`);
-  let side = h.getEl('detail-content').innerHTML;
-  assert.ok(/<\/i> 要約\s*<\/h3>/.test(side) && side.includes('本文をもとに'));
-  assert.ok(!side.includes('AI要約') && !side.includes('急上昇'));
-  assert.ok(side.includes('元記事を読む') && side.includes('LINE') && side.includes('コピー') && side.includes('後で読む'));
-  h.ev(`openSidebar(newsData.find(n => n.id === ${headlineOnly.id}))`);
-  side = h.getEl('detail-content').innerHTML;
-  assert.ok(/見出しからの推測\s*<\/h3>/.test(side));
-  assert.ok(!/AIが/.test(html.replace(/\/\/.*$/gm, '')), '画面の文言に「AIが〜」を使わない');
+test('地図を回して離すと照準の街を拾う。何も無い場所では近くの街を案内する', async () => {
+  const h = await load(payload([item(1), item(2)]));
+  const move = (lng, lat) => { h.rec.map.center = { lng, lat }; h.rec.map.fire('move', { originalEvent: {} }); h.rec.map.fire('moveend'); };
+  const b = h.ev('state.cities[1]');
+  move(b.lng + 3, b.lat - 2);
+  assert.strictEqual(h.ev('state.cityKey'), b.key);
+  move(b.lng + 40, b.lat);
+  assert.strictEqual(h.ev('state.cityKey'), null);
+  assert.ok(h.html('card-body').includes('この辺りにはまだニュースがありません'));
+  assert.strictEqual(h.getEl('next-btn').querySelector('.lbl').textContent, '近くの街');
+  h.act('next');
+  assert.strictEqual(h.ev('state.cityKey'), b.key);
+});
+
+test('おすすめ順は同じ国・近所が続かない。同じ地名の記事は1つの街にまとまる', async () => {
+  const near = i => item(i, { country: 'ブラジル', location: { lat: -23 + i * 0.5, lng: -46, name: `B${i}, Brazil` }, score: 5 });
+  const far = item(9, { country: '日本', location: { lat: 35, lng: 139, name: 'Tokyo, Japan' }, score: 1 });
+  const same = item(10, { country: '日本', location: { lat: 35.02, lng: 139.02, name: 'Tokyo' }, score: 2 });
+  const h = await load(payload([near(1), near(5), far, same]));
+  assert.strictEqual(h.ev('state.cities.length'), 3);
+  assert.strictEqual(h.ev('state.cities[1].ja'), '東京');
+  assert.strictEqual(h.ev('state.cities[1].items.length'), 2);
+});
+
+test('街の名前と現地時刻: placeJa / tz を優先し、無い古い記事は辞書と国名で補う', async () => {
+  const h = await load(payload([item(1)]));
+  const info = it => { h.ctx.__it = it; return h.ev('placeInfo(__it)'); };
+  const a = info({ placeJa: 'グアヤキル', tz: 'America/Guayaquil', location: { name: 'Guayaquil, Ecuador' }, country: 'エクアドル' });
+  assert.deepStrictEqual([a.ja, a.tz], ['グアヤキル', 'America/Guayaquil']);
+  const b = info({ location: { name: 'Nairobi, Kenya' }, country: 'ケニア' });
+  assert.deepStrictEqual([b.ja, b.tz], ['ナイロビ', 'Africa/Nairobi']);
+  const c = info({ location: { name: 'Smallville, Peru' }, country: 'ペルー' });
+  assert.deepStrictEqual([c.ja, c.tz], ['Smallville', 'America/Lima']);
+  assert.ok(/^\d\d:\d\d$/.test(h.ev('localClock("Asia/Tokyo").text')));
+  assert.strictEqual(h.ev('localClock("No/Such_Zone")'), null);
+});
+
+test('詳細: 1文目を太字にし、本文からの要約と見出しからの推測を区別する。「AIが」は使わない', async () => {
+  const h = await load(payload([item(1), item(2, { aiSummaryIsHeadlineOnly: true }), item(3, { aiSummary: '' }), item(4, { aiSummary: '', title: 'Untranslated headline' })]));
+  const open = i => { h.act('item', { key: h.ev(`itemKey(state.items[${i}])`) }); return h.html('detail-content'); };
+  assert.ok(/>要約</.test(open(0)) && h.html('detail-content').includes('<strong>一番大事なこと。</strong>その次の説明。'));
+  assert.ok(/>見出しからの推測</.test(open(1)));
+  assert.ok(/>タイトルの和訳</.test(open(2)));
+  assert.ok(/>原文の見出し</.test(open(3)));
+  assert.ok(/元記事を読む/.test(h.html('detail-foot')) && /保存/.test(h.html('detail-foot')));
+  assert.ok(h.html('detail-content').includes('原文の見出し: test story 4'));
   assert.ok(!/AI(が|によ|厳選)/.test(html.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), 'AIっぽい言い回しを使わない');
 });
 
-test('要約が無いとき: 日本語タイトルなら「タイトルの和訳」、原文(英語など)のままなら「原文の見出し」', async () => {
-  const p = JSON.parse(JSON.stringify(sample));
-  const base = p.events[0];
-  p.events = [
-    { ...base, id: 'evt-ja', title: 'タンカーが拿捕された', summary: '' },
-    { ...base, id: 'evt-en', title: "What Eisenkot's Government Must Do", summary: '' },
-  ];
-  const nopin = p.items[0];
-  p.items = [
-    { ...nopin, id: 9001, title: '橋が開通', aiSummary: '' },
-    { ...nopin, id: 9002, title: 'Alcalde inaugura puente nuevo', aiSummary: '' },
-  ];
-  const h = await load(p);
-  const labelOf = () => h.getEl('detail-content').innerHTML;
-  h.ev('openEvent(eventsData.findIndex(e => e.id === "evt-ja"), false)');
-  assert.ok(/タイトルの和訳\s*<\/h3>/.test(labelOf()));
-  h.ev('openEvent(eventsData.findIndex(e => e.id === "evt-en"), false)');
-  let side = labelOf();
-  assert.ok(/原文の見出し\s*<\/h3>/.test(side) && !side.includes('タイトルの和訳') && side.includes('要約はまだありません'));
-  h.ev('openSidebar(newsData.find(n => n.id === 9001))');
-  assert.ok(/タイトルの和訳\s*<\/h3>/.test(labelOf()));
-  h.ev('openSidebar(newsData.find(n => n.id === 9002))');
-  side = labelOf();
-  assert.ok(/原文の見出し\s*<\/h3>/.test(side) && !side.includes('タイトルの和訳'));
+test('詳細は履歴に積み、戻る操作で閉じる', async () => {
+  const h = await load(payload([item(1), item(2)]));
+  h.act('item', { key: h.ev('itemKey(state.items[0])') });
+  assert.ok(h.getEl('detail').classList.contains('on'));
+  assert.ok(h.location.hash.startsWith('#news=a'));
+  h.act('item', { key: h.ev('itemKey(state.items[1])') });
+  assert.strictEqual(h.rec.history.filter(x => x[0] === 'push').length, 1, '詳細どうしの移動では履歴を増やさない');
+  h.act('back');
+  assert.ok(!h.getEl('detail').classList.contains('on'));
+  assert.ok(h.rec.history.some(x => x[0] === 'back'));
 });
 
-test('絞り込みシート: ジャンルは新ジャンル(11種)の決まった順。複数えらべて、件数とバッジが変わる。旧ジャンルは無い', async () => {
-  const h = await load(sample);
-  h.ev('buildFilterSheet()');
-  const legend = h.getEl('legend-container').innerHTML;
-  const order = Array.from(h.ev('GENRE_ORDER'));
-  assert.strictEqual(order.length, 11);
-  const present = order.filter(g => legend.includes(`data-v="${g}"`));
-  assert.ok(present.length >= 10);
-  const idx = present.map(g => legend.indexOf(`data-v="${g}"`));
-  assert.deepStrictEqual(idx, [...idx].sort((a, b) => a - b), 'GENRE_ORDER順');
-  ['爆笑', 'コミカル', '驚き', '急上昇', 'SPIKE'].forEach(w => assert.ok(!legend.includes(w), w));
-  assert.ok(!mainScript.includes('computeSpikyPlaces') && !mainScript.includes('SPIKE_THRESHOLD'));
-  assert.ok(legend.includes('aria-pressed="false"') && !legend.includes('aria-pressed="true"'), '最初は絞り込み無し');
-  const total = sample.items.length;
-  assert.strictEqual(h.rec.pinMarkers.length, total);
-  const nPolitics = sample.items.filter(n => n.category === '政治').length;
-  const nAnimals = sample.items.filter(n => n.category === '動物').length;
-  h.ev('toggleCategory("政治")');
-  assert.strictEqual(h.ev('filteredNews().length'), nPolitics);
-  h.ev('toggleCategory("動物")');
-  assert.strictEqual(h.ev('filteredNews().length'), nPolitics + nAnimals, '複数えらべる');
-  assert.strictEqual(h.getEl('filter-badge').textContent, '2');
-  assert.ok(h.getEl('filter-badge').classList.contains('on'));
-  assert.ok(h.getEl('filter-apply').textContent.includes(`${nPolitics + nAnimals}件を見る`));
-  assert.ok(h.getEl('legend-container').innerHTML.includes('aria-pressed="true"'));
-  h.ev('toggleCategory("政治")'); h.ev('toggleCategory("動物")');
-  assert.strictEqual(h.ev('filteredNews().length'), total);
-  assert.strictEqual(h.getEl('filter-badge').textContent, '');
+test('固有リンク: #news=キー(昔の数字も) と #event=ID で詳細が開き、下に素のページを敷く', async () => {
+  const p = payload([item(1), item(2)], [event('evt-x', 9)]);
+  const key = (await load(p)).ev('itemKey(state.items[1])');
+  for (const hash of [`#news=${key}`, '#news=2', '#event=evt-x']) {
+    const h = await load(p, { hash });
+    assert.ok(h.getEl('detail').classList.contains('on'), hash);
+    assert.deepStrictEqual(h.rec.history.map(x => x[0]).slice(0, 2), ['replace', 'push'], hash);
+    assert.ok(h.html('detail-content').includes(hash.includes('event') ? '出来事evt-x' : 'テストの記事2'), hash);
+  }
+  const h = await load(p, { hash: '#news=nothing' });
+  assert.ok(!h.getEl('detail').classList.contains('on'));
 });
 
-test('絞り込みシート: 地域をえらぶと国の一覧が出て、地図のピンもその地域だけになる。リセットで戻る', async () => {
-  const h = await load(sample);
-  const region = sample.items.find(n => n.region).region;
-  const inRegion = sample.items.filter(n => n.region === region);
-  h.ev(`setRegion(${JSON.stringify(region)})`);
-  assert.strictEqual(h.ev('filteredNews().length'), inRegion.length);
-  assert.strictEqual(h.getEl('country-sec').style.display, 'block');
-  const country = inRegion[0].country;
-  assert.ok(h.getEl('country-container').innerHTML.includes(`data-v="${country}"`));
-  h.ev(`setCountry(${JSON.stringify(country)})`);
-  assert.strictEqual(h.ev('filteredNews().length'), inRegion.filter(n => n.country === country).length);
-  assert.ok(h.rec.fit, '選んだ範囲に地図を合わせる');
-  h.ev('resetFilters()');
-  assert.strictEqual(h.ev('filteredNews().length'), sample.items.length);
-  assert.strictEqual(h.getEl('country-sec').style.display, 'none');
+test('出来事: 段階→急上昇→国数の順で最大6件。壊れたものは捨て、段階が無ければ国数から決める', async () => {
+  const events = [event('a', 4), event('b', 13), event('c', 9), event('d', 9, { rising: true }), event('e', 5), event('f', 6), event('g', 4), event('h', 7),
+    { id: 'broken', title: '座標なし', countriesCount: 20 }, event('', 20)];
+  const h = await load(payload([item(1)], events));
+  assert.strictEqual(h.ev('state.events.length'), 8);
+  assert.deepStrictEqual(Array.from(h.ev('state.events.map(e => e.id)')).slice(0, 4), ['b', 'd', 'c', 'h']);
+  assert.deepStrictEqual(Array.from(h.ev('state.events.map(e => e.tier)')).slice(0, 4), ['major', 'big', 'big', 'notable']);
+  const list = h.html('events-list');
+  assert.strictEqual(count(list, 'class="ev-chip'), 6);
+  assert.ok(list.includes('>特大<') && list.includes('>大事件<') && list.includes('>注目<') && list.includes('急上昇'));
+  assert.ok(!h.getEl('events').hidden);
+  assert.strictEqual(h.rec.markers.length, 8);
+  assert.ok(/13カ国が報道/.test(h.rec.markers[0].el._attrs['aria-label']));
 });
 
-test('検索: 見出し・場所・国で絞り込み、一覧は「すべて」に切り替わる', async () => {
-  const h = await load(sample);
-  const w = sample.items[0].title.slice(0, 3);
-  h.ev(`applySearch(${JSON.stringify(w)})`);
-  assert.ok(h.ev('activeTab') === 'all');
-  const expect = sample.items.filter(n => `${n.title} ${n.originalTitle || ''} ${n.aiSummary || ''} ${n.location.name} ${n.country || ''}`.toLowerCase().includes(w.toLowerCase())).length;
-  assert.strictEqual(h.ev('filteredNews().length'), expect);
-  h.ev('applySearch("")');
-  assert.strictEqual(h.ev('filteredNews().length'), sample.items.length);
+test('出来事を選ぶ: その場所へ回して詳細(国数・媒体数・国の一覧・各国の報道)。閉じるとカードに出来事が残る', async () => {
+  const h = await load(payload([item(1)], [event('evt-y', 12)]));
+  h.act('event', { id: 'evt-y' });
+  assert.deepStrictEqual([h.rec.map.center.lng, h.rec.map.center.lat], [20, 10]);
+  const d = h.html('detail-content');
+  assert.ok(d.includes('12カ国・13媒体が報道') && d.includes('各国の報道') && d.includes('https://news.example/ev/evt-y') && d.includes('<span>国11</span>'));
+  assert.ok(h.html('detail-foot').includes('代表の記事を読む'));
+  h.act('back');
+  assert.ok(h.html('card-body').includes('出来事evt-y') && h.html('card-body').includes('12カ国'));
 });
 
-test('下のシート: 閉じた状態で「この範囲のニュース N件」が見え、タブは この範囲/すべて/出来事/保存', async () => {
-  const h = await load(sample);
-  const peek = h.getEl('peek-label').innerHTML;
-  assert.ok(peek.includes('この範囲のニュース') && peek.includes(`<b>${sample.items.length}件</b>`), peek);
-  assert.strictEqual(h.ev('sheetState'), 'peek');
-  assert.ok(h.getEl('sheet-toggle-text').textContent.includes('一覧をひらく'));
-  const tabs = h.getEl('sheet-tabs').innerHTML;
-  ['この範囲', 'すべて', '出来事', '保存'].forEach(t => assert.ok(tabs.includes(t), t));
-  assert.ok(tabs.includes(`すべて<small>${sample.items.length}</small>`) && tabs.includes('出来事<small>3</small>'));
-  h.ev('sheetHeadTap()');
-  assert.strictEqual(h.ev('sheetState'), 'half');
-  assert.ok(h.getEl('sheet-toggle-text').textContent.includes('とじる'));
-  assert.strictEqual(h.getEl('sheet-head')._attrs['aria-expanded'], 'true');
-  const list = h.getEl('sheet-list').innerHTML;
-  assert.ok(list.includes('news-row') && list.includes('goToNews('));
-  h.ev('setTab("events")');
-  const evl = h.getEl('sheet-list').innerHTML;
-  assert.ok(evl.includes('goToEvent(0)') && evl.includes('特大') && evl.includes('注目'));
-  h.ev('setTab("saved")');
-  assert.ok(h.getEl('sheet-list').innerHTML.includes('保存したニュースはまだありません'));
-  h.ev('toggleBookmark(' + sample.items[0].id + ', null)');
-  h.ev('setTab("saved")');
-  assert.ok(h.getEl('sheet-list').innerHTML.includes(`goToNews(${sample.items[0].id})`));
-  h.ev('sheetHeadTap()');
-  assert.strictEqual(h.ev('sheetState'), 'peek');
-});
-
-test('一覧は新しい順/おすすめ順。ピンから詳細が開き、地図の帯・一覧の行に色・国・時間が出る', async () => {
-  const h = await load(sample);
-  h.ev('setSheetState("full")');
-  const rows = h.getEl('sheet-list').innerHTML;
-  const first = h.ev('viewNews().sort(newsRank)[0]');
-  assert.ok(rows.indexOf(`goToNews(${first.id})`) >= 0 && rows.indexOf(`goToNews(${first.id})`) < 400);
-  assert.ok(rows.includes('--genre:') && rows.includes('news-row-meta'));
-  h.ev(`goToNews(${first.id})`);
-  assert.ok(h.getEl('detail').classList.contains('open'));
-  assert.strictEqual(h.ev('sheetState'), 'peek', '詳細を開くときシートは閉じる');
-  assert.ok(h.rec.flyTo.length >= 1);
-});
-
-test('出来事が0件(eventsなし/空)のときは帯を出さず、円も描かない。タブは0件', async () => {
-  for (const events of [undefined, []]) {
-    const p = { ...sample };
-    if (events === undefined) delete p.events; else p.events = events;
+test('出来事が0件(eventsが無い/空)なら帯を出さない。出来事タブは説明を出す', async () => {
+  for (const p of [{ items: [item(1)] }, payload([item(1)])]) {
     const h = await load(p);
-    assert.ok(!h.getEl('event-strip').classList.contains('on'));
-    assert.strictEqual(h.rec.eventMarkers.length, 0);
-    assert.strictEqual(h.getEl('event-strip-list').innerHTML, '');
-    assert.ok(h.getEl('sheet-tabs').innerHTML.includes('出来事<small>0</small>'));
-    h.ev('setTab("events")');
-    assert.ok(h.getEl('sheet-list').innerHTML.includes('出来事はありません'));
+    assert.ok(h.getEl('events').hidden);
+    assert.strictEqual(h.rec.markers.length, 0);
+    h.act('open'); h.act('tab', { v: 'events' });
+    assert.ok(h.html('list').includes('いまは大きな出来事はありません'));
   }
 });
 
-test('帯は最大6件。段階→急上昇→国数の順。壊れた出来事(座標なし・id無し)は捨てる。段階が無ければ国数から決める', async () => {
-  const mk = (i, c, extra) => ({ ...sample.events[0], id: 'evt-' + i, title: '出来事' + i, countriesCount: c, tier: undefined, rising: false,
-                                  location: { lat: i, lng: i, name: 'p' + i }, ...extra });
-  const events = [4, 5, 6, 8, 9, 12, 13, 7].map((c, i) => mk(i, c));
-  events.push(mk(20, 9, { rising: true, title: '急上昇の出来事' }));
-  events.push({ ...mk(99, 20), location: { lat: 'x', lng: 1 } }, { ...mk(98, 20), id: '' }, null, 'bad');
-  const h = await load({ ...sample, events });
-  assert.strictEqual(h.ev('eventsData.length'), 9);
-  assert.deepStrictEqual(Array.from(h.ev('eventsData.map(e => e.tier)')),
-    ['major', 'major', 'big', 'big', 'big', 'notable', 'notable', 'notable', 'notable']);
-  assert.deepStrictEqual(Array.from(h.ev('eventsData.slice(0, 5).map(e => e.countriesCount)')), [13, 12, 9, 9, 8], '急上昇の9カ国が通常の9カ国より先');
-  assert.strictEqual(h.ev('eventsData[2].rising'), true);
-  const list = h.getEl('event-strip-list').innerHTML;
-  assert.strictEqual(chipCount(list), 6);
-  assert.ok(list.includes('13カ国') && list.includes('>7カ国') && !list.includes('>4カ国') && !list.includes('>5カ国'));
-  assert.strictEqual(h.rec.eventMarkers.length, 9, '円は全件');
+test('一覧: タブは この街/新着/出来事/保存。新着は新しい順で40件ずつ', async () => {
+  const items = Array.from({ length: 50 }, (_, i) => item(i, { location: { lat: (i % 10) * 12 - 50, lng: (i % 50) * 7 - 170, name: `T${i}, L` } }));
+  const h = await load(payload(items));
+  h.act('open');
+  for (const label of ['この街', '新着', '出来事', '保存']) assert.ok(h.html('tabs').includes(label), label);
+  h.act('tab', { v: 'new' });
+  const list = h.html('list');
+  assert.strictEqual(count(list, 'class="row"'), 40);
+  assert.ok(list.indexOf('テストの記事0<') < list.indexOf('テストの記事5<') && list.includes('残り10件'));
+  h.act('more');
+  assert.strictEqual(count(h.html('list'), 'class="row"'), 50);
 });
 
-test('XSS: タイトル・国名・媒体名はエスケープ、javascript: のURLはリンクにしない(一覧・帯・詳細・ツールチップ)', async () => {
-  const evil = '<img src=x onerror=alert(1)>';
-  const ev = {
-    ...sample.events[0], id: 'evt-x', title: evil, summary: evil, countries: [evil, '日本'],
-    location: { lat: 1, lng: 2, name: evil },
-    articles: [
-      { title: evil, originalTitle: evil, url: 'javascript:alert(1)', sourceName: evil, country: evil },
-      { title: 'ok', originalTitle: 'ok', url: 'https://ok.example/a?x=1&y=2', sourceName: evil, country: evil },
-    ],
-  };
-  const item = { ...sample.items[0], title: evil, aiSummary: evil, country: evil, region: evil, category: '政治', location: { lat: 1, lng: 1, name: evil }, imageUrl: 'javascript:alert(1)' };
-  const h = await load({ ...sample, items: [item, ...sample.items.slice(1)], events: [ev] });
-  h.ev('goToEvent(0)');
-  h.ev('setSheetState("full")');
-  const outs = [h.getEl('event-strip-list').innerHTML, h.getEl('detail-content').innerHTML, h.getEl('sheet-list').innerHTML,
-                h.getEl('legend-container').innerHTML, h.getEl('region-container').innerHTML,
-                h.rec.eventMarkers[0].tooltip, h.rec.eventMarkers[0].options.icon.html, h.rec.pinMarkers[0].tooltip];
-  h.ev('setTab("events")'); outs.push(h.getEl('sheet-list').innerHTML);
-  h.ev('setTab("all")'); outs.push(h.getEl('sheet-list').innerHTML);
-  h.ev('setRegion(newsData[0].region)'); outs.push(h.getEl('country-container').innerHTML);
-  outs.forEach(o => { assert.ok(!o.includes('<img src=x'), '生のタグが出ている'); });
-  const side = h.getEl('detail-content').innerHTML;
-  assert.ok(!side.includes('javascript:'));
-  assert.ok(side.includes('href="https://ok.example/a?x=1&amp;y=2"'));
-  assert.ok(side.includes('&lt;img src=x onerror=alert(1)&gt;'));
-  h.ev('openSidebar(newsData[0])');
-  const pin = h.getEl('detail-content').innerHTML;
-  assert.ok(!pin.includes('<img src=x') && !pin.includes('javascript:'));
-  h.ev('setTab("all")');
-  assert.ok(!h.getEl('sheet-list').innerHTML.includes('javascript:'));
+test('保存: 地図から消えた後も読めるように中身ごと端末に残る', async () => {
+  const h = await load(payload([item(1)]));
+  h.act('item', { key: h.ev('itemKey(state.items[0])') });
+  h.act('save');
+  const saved = JSON.parse(h.store.sekanews_saved);
+  assert.strictEqual(saved[0].title, 'テストの記事1');
+  assert.ok(h.html('detail-foot').includes('保存済み'));
+  const later = await load(payload([item(2)]), { store: h.store });
+  later.act('open'); later.act('tab', { v: 'saved' });
+  assert.ok(later.html('list').includes('テストの記事1'));
+  h.act('save');
+  assert.strictEqual(JSON.parse(h.store.sekanews_saved).length, 0);
 });
 
-test('#event=ID の固有リンクで出来事の詳細が開く / #news=ID で記事の詳細が開く', async () => {
-  const p = JSON.parse(JSON.stringify(sample));
-  const h0 = makeContext(p);
-  h0.ctx.location.hash = '#event=' + encodeURIComponent(sample.events[1].id);
-  vm.runInContext(mainScript, h0.ctx);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.ok(h0.getEl('detail-content').innerHTML.includes('9カ国・27媒体が報道'));
-  assert.ok(h0.getEl('detail').classList.contains('open'));
-  const h1 = makeContext(p);
-  h1.ctx.location.hash = '#news=' + sample.items[2].id;
-  vm.runInContext(mainScript, h1.ctx);
-  await new Promise(r => setImmediate(r));
-  await new Promise(r => setImmediate(r));
-  assert.ok(h1.getEl('detail-content').innerHTML.includes(sample.items[2].title.replace(/&/g, '&amp;')));
+test('絞り込み: ジャンルは決まった順で複数えらべる。0件なら解除ボタン。地域をえらぶと国が出る', async () => {
+  const h = await load(payload([item(1, { category: '動物' }), item(2, { category: '政治', region: '西欧' }), item(3, { category: '爆笑' })]));
+  h.act('filter');
+  const g = h.html('f-genre');
+  assert.strictEqual(count(g, 'data-act="genre"'), 2, '旧ジャンルのチップは出さない');
+  assert.ok(g.indexOf('政治') < g.indexOf('動物'));
+  h.act('genre', { v: '動物' });
+  assert.strictEqual(h.ev('state.cities.length'), 1);
+  assert.strictEqual(h.getEl('filter-badge').textContent, 1);
+  assert.strictEqual(h.getEl('filter-apply').textContent, '1件を見る');
+  h.act('region', { v: '西欧' });
+  assert.strictEqual(h.ev('state.cities.length'), 0);
+  assert.ok(h.html('card-body').includes('この条件に合うニュースはありません') && h.html('card-body').includes('data-act="clear"'));
+  assert.ok(h.getEl('next-btn').disabled);
+  h.act('clear');
+  assert.strictEqual(h.ev('state.cities.length'), 3);
+  h.act('region', { v: '西欧' });
+  assert.ok(!h.getEl('f-country-sec').hidden && h.html('f-country').includes('国2'));
+  h.act('reset');
+  assert.strictEqual(h.ev('filterCount()'), 0);
 });
 
-test('PC幅(900px以上)では一覧は常に開いた左パネル。スマホ幅ではシートは閉じて始まる', async () => {
-  const hd = await load(sample, { desktop: true });
-  assert.ok(hd.getEl('sheet-list').innerHTML.includes('news-row'), 'PCは最初から一覧が出ている');
-  const hm = await load(sample);
-  assert.strictEqual(hm.getEl('sheet-list').innerHTML, '', 'スマホは閉じている間は一覧を作らない');
+test('検索: 街・国・見出しで探せる。見つからないときは案内', async () => {
+  const h = await load(payload([item(1, { title: 'カピバラのパンが人気' }), item(2)]));
+  h.act('search');
+  assert.ok(h.html('search-results').includes('ニュースの多い街'));
+  h.getEl('search-input').value = 'カピバラ';
+  h.ev('renderSearch()');
+  assert.ok(h.html('search-results').includes('カピバラのパンが人気') && !h.html('search-results').includes('テストの記事2'));
+  h.getEl('search-input').value = '国2';
+  h.ev('renderSearch()');
+  assert.ok(h.html('search-results').includes('class="city-row"'));
+  h.getEl('search-input').value = 'どこにもない';
+  h.ev('renderSearch()');
+  assert.ok(h.html('search-results').includes('見つかりませんでした'));
 });
 
-test('メニュー: ダークモード切替(文言が変わる)・最終更新・利用規約・OpenStreetMapの表記がある', async () => {
-  const h = await load(sample);
-  h.ev('toggleTheme()');
-  assert.ok(h.getEl('theme-label').textContent.includes('ライトモード'));
-  h.ev('toggleTheme()');
-  assert.ok(h.getEl('theme-label').textContent.includes('ダークモード'));
-  assert.ok(h.getEl('menu-updated').textContent.startsWith('最終更新: '));
-  assert.ok(/最終更新: /.test(h.getEl('last-updated').textContent));
-  assert.ok(html.includes('info.html#terms') && html.includes('和訳・要約は自動作成'));
-  h.ev('toggleMenu()');
-  assert.ok(h.getEl('menu').classList.contains('open'));
-  h.ev('closeMenu()');
-  assert.ok(!h.getEl('menu').classList.contains('open'));
+test('XSS: タイトル・地名・国名・媒体名はエスケープし、javascript: のURLはリンクにしない', async () => {
+  const bad = '<img src=x onerror=alert(1)>';
+  const evil = item(1, {
+    title: bad, originalTitle: bad + 'o', country: bad, sourceName: bad, category: bad, aiSummary: bad + '。' + bad,
+    url: 'javascript:alert(1)', imageUrl: 'javascript:alert(2)', placeJa: bad, region: bad,
+    location: { lat: 1, lng: 2, name: bad },
+  });
+  const ev = event('"><img src=x>', 9, {
+    title: bad, summary: bad, countries: [bad], placeJa: bad, location: { lat: 3, lng: 4, name: bad },
+    articles: [{ title: bad, url: 'javascript:alert(3)', sourceName: bad, country: bad }, { title: bad, url: 'https://ok.example/"><img src=x>', sourceName: bad, country: bad }],
+  });
+  const h = await load(payload([evil, item(2, { country: bad, region: '西欧' })], [ev]));
+  h.act('open'); h.act('tab', { v: 'new' });
+  h.act('filter'); h.act('region', { v: '西欧' }); h.act('reset');
+  h.act('search'); h.getEl('search-input').value = 'img'; h.ev('renderSearch()');
+  const snapshots = [h.allHtml()];
+  h.act('item', { key: h.ev('itemKey(state.items[0])') });
+  h.act('save'); h.act('tab', { v: 'saved' });
+  snapshots.push(h.allHtml());
+  h.act('event', { id: ev.id });
+  h.act('tab', { v: 'events' });
+  snapshots.push(h.allHtml());
+  for (const s of snapshots) {
+    assert.ok(!s.includes('<img src=x'), 'エスケープ漏れ: ' + s.slice(s.indexOf('<img src=x') - 100, s.indexOf('<img src=x') + 50));
+    assert.ok(!/(href|src)="javascript:/i.test(s));
+  }
+  assert.ok(snapshots[0].includes('&lt;img src=x'));
 });
 
-test('構造: 流れる「おすすめ」帯・ポータル・折りたたみヘッダーは無い。操作部品にはラベルがある', async () => {
-  ['id="ticker"', 'ticker-track', 'portal-panel', 'header-card', 'area-news-btn', 'event-banner'].forEach(w =>
-    assert.ok(!html.includes(w), w + ' が残っている'));
-  assert.ok(/<span>絞り込み<\/span>/.test(html), '絞り込みボタンに文字ラベル');
-  assert.ok(html.includes('id="peek-label"') && html.includes('一覧をひらく'));
-  // アイコンだけのボタンには aria-label が付いている
-  const iconOnly = [...html.matchAll(/<button[^>]*>\s*<i class="ph[^"]*"[^>]*><\/i>\s*<\/button>/g)].map(m => m[0]);
+test('地図が使えない端末でも、カードと一覧で読める', async () => {
+  const h = await load(sample, { noMap: true });
+  assert.ok(h.html('card-body').includes('c-title'));
+  h.act('next');
+  assert.strictEqual(h.ev('cityIndex(state.cityKey)'), 1);
+});
+
+test('読み込みに失敗したら、理由と再読み込みボタンを出す', async () => {
+  const h = await load(sample, { failFetch: true });
+  assert.ok(h.html('card-body').includes('読み込めませんでした') && h.html('card-body').includes('data-act="reload"'));
+});
+
+test('更新が長く止まっていたら一覧で知らせる', async () => {
+  const h = await load({ generated_at: iso(30), items: [item(1)] });
+  h.act('open');
+  assert.ok(h.html('list').includes('更新が長時間止まっている'));
+});
+
+test('PC幅では一覧が最初から出る。テーマは端末に覚える', async () => {
+  const h = await load(sample, { desktop: true });
+  assert.ok(h.html('list').includes('class="row"'));
+  h.act('theme', { v: 'dark' });
+  assert.strictEqual(h.ctx.document.documentElement.getAttribute('data-theme'), 'dark');
+  assert.strictEqual(h.store.sekanews_theme, 'dark');
+  h.act('theme', { v: 'auto' });
+  assert.strictEqual(h.ctx.document.documentElement.getAttribute('data-theme'), 'light');
+});
+
+test('地図の出典表記と、指で押せる大きさ(CSS)', async () => {
+  assert.ok(/id="credit"[\s\S]{0,400}openstreetmap\.org\/copyright/.test(html), 'OpenStreetMapの帰属表示');
+  const rule = sel => (css.match(new RegExp(`(?:^|\\n)\\s*${sel.replace(/[.#]/g, '\\$&')}\\s*\\{([^}]*)\\}`)) || [])[1] || '';
+  for (const sel of ['.fab', '.btn', '.back', '.icon-btn', '.ev-mark']) assert.ok(/height:\s*44px/.test(rule(sel)), sel + ' は44px以上');
+  assert.ok(/min-height:\s*44px/.test(rule('.chip')));
+  assert.ok(/font-size:\s*16px/.test(rule('#search-input')), 'iOSで勝手に拡大されない大きさ');
+  assert.ok(/--safe-bottom:\s*env\(safe-area-inset-bottom/.test(css));
+  const iconOnly = html.match(/<button[^>]*class="(?:fab|icon-btn)[^"]*"[^>]*>/g) || [];
+  assert.ok(iconOnly.length >= 5);
   iconOnly.forEach(b => assert.ok(/aria-label=/.test(b), b));
-  assert.ok(html.includes('viewport-fit=cover') && html.includes('safe-area-inset-bottom') && html.includes('safe-area-inset-top'));
-});
-
-test('レイアウト(CSS): 地図の下端はシートを閉じた高さで止まる=OpenStreetMapのクレジットが隠れない。タップ領域は44px以上', async () => {
-  const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
-  const rule = (sel) => { const m = css.match(new RegExp(sel.replace(/[#.]/g, c => '\\' + c) + '\\s*\\{([^}]*)\\}')); return m ? m[1] : ''; };
-  assert.ok(/bottom:\s*var\(--peek-h\)/.test(rule('#map')), '#map の下端 = --peek-h');
-  assert.ok(/height:\s*var\(--peek-h\)/.test(rule('#sheet')), '#sheet の閉じた高さ = --peek-h');
-  assert.ok(/--peek-h:[^;]*var\(--safe-bottom\)/.test(css) && /--safe-bottom:\s*env\(safe-area-inset-bottom/.test(css));
-  assert.ok(/attribution:\s*['"]&copy; <a href="https:\/\/www\.openstreetmap\.org\/copyright">OpenStreetMap/.test(mainScript), 'タイルの帰属表示');
-  assert.ok(!/attributionControl:\s*false/.test(mainScript), 'クレジットを消していない');
-  assert.ok(/#sheet-foot[\s\S]*openstreetmap\.org\/copyright/.test(html), 'シート下部にも表記');
-  for (const sel of ['.tb-btn', '.seg', '.fchip', '.back-btn', '.menu-item']) {
-    const r = rule(sel);
-    const m = r.match(/(?:min-)?height:\s*(\d+)px/);
-    assert.ok(m && Number(m[1]) >= 44, `${sel} の高さは44px以上: ${r.slice(0, 80)}`);
-  }
-  assert.ok(/#sheet-head\s*\{[^}]*height:\s*52px/.test(css));
-  assert.ok(/\.leaflet-touch \.leaflet-bar a\s*\{[^}]*44px/.test(css), 'ズームボタン44px');
-  // 地図より手前に固定される部品の下端が、地図のクレジット(下端−peek)に食い込まない: 下端に固定されるのは #sheet と #filter-sheet だけ
-  const fixedBottom = [...css.matchAll(/(#[\w-]+)\s*\{[^}]*position:\s*fixed;[^}]*bottom:\s*0/g)].map(m => m[1]);
-  assert.deepStrictEqual(fixedBottom.sort(), ['#detail', '#filter-sheet', '#sheet'].sort());
 });
 
 // pipeline.py が実際に書き出したJSON(環境変数 NEWS_DATA_JSON のパス)も、そのまま画面に載ることを確かめる
@@ -426,11 +423,12 @@ if (process.env.NEWS_DATA_JSON) {
   test('pipelineの出力JSONがそのまま画面に載る', async () => {
     const real = JSON.parse(fs.readFileSync(process.env.NEWS_DATA_JSON, 'utf8'));
     const h = await load(real);
-    assert.strictEqual(h.ev('eventsData.length'), real.events.length);
-    assert.strictEqual(h.rec.eventMarkers.length, real.events.length);
-    assert.strictEqual(h.rec.pinMarkers.length, real.items.length);
-    assert.strictEqual(chipCount(h.getEl('event-strip-list').innerHTML), Math.min(6, real.events.length));
-    if (real.events.length) { h.ev('goToEvent(0)'); assert.ok(/\d+カ国・\d+媒体が報道/.test(h.getEl('detail-content').innerHTML)); }
+    assert.strictEqual(h.ev('state.items.length'), real.items.length);
+    assert.strictEqual(h.ev('state.events.length'), real.events.length);
+    assert.strictEqual(h.rec.markers.length, real.events.length);
+    assert.strictEqual(h.ev('state.cities.reduce((n, c) => n + c.items.length, 0)'), real.items.length);
+    assert.strictEqual(count(h.html('events-list'), 'class="ev-chip'), Math.min(6, real.events.length));
+    if (real.events.length) { h.act('event', { id: h.ev('state.events[0].id') }); assert.ok(/\d+カ国・\d+媒体が報道/.test(h.html('detail-content'))); }
   });
 }
 

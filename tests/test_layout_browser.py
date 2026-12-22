@@ -1,310 +1,243 @@
 # -*- coding: utf-8 -*-
-"""実ブラウザ(Playwright + Chromium)での配置の確認: 部品どうしが重ならない・OpenStreetMapのクレジットが隠れない・
-タップ領域が44px以上・シートの開閉。Playwright/Chromiumが無い、またはCDN(Leaflet・Tailwind)に届かない環境ではスキップ。
-index.html は http://sekanews.test/ として配り、news_data.json とタイルは差し替える(外部へは出ない)。"""
+"""実ブラウザ(Playwright + Chromium)での配置と指の操作の確認: 部品どうしが重ならない・地図の出典が隠れない・
+タップ領域が44px以上・次の街・シートの引き上げ・詳細と「戻る」。
+Playwright/Chromiumが無い、またはCDN(MapLibre)に届かない環境ではスキップ。
+index.html は http://sekanews.test/ として配り、news_data.json と地図タイルは差し替える。"""
 import json
 import os
-import struct
-import zlib
+from datetime import datetime, timezone
 
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sync_api = pytest.importorskip("playwright.sync_api")
+ARGS = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+
+CITIES = [("Tokyo, Japan", "日本", 35.7, 139.7), ("Guayaquil, Ecuador", "エクアドル", -2.2, -79.9), ("Nairobi, Kenya", "ケニア", -1.3, 36.8),
+          ("Seoul, South Korea", "韓国", 37.6, 127.0),
+    ("Oslo, Norway", "ノルウェー", 59.9, 10.7), ("Lima, Peru", "ペルー", -12.0, -77.0), ("Sydney, Australia", "オーストラリア", -33.9, 151.2),
+          ("Delhi, India", "インド", 28.6, 77.2), ("Toronto, Canada", "カナダ", 43.7, -79.4)]
 
 
-def _tile():
-    raw = b"".join(b"\x00" + bytes((214, 226, 232)) * 256 for _ in range(256))
-
-    def ch(t, d):
-        c = struct.pack(">I", len(d)) + t + d
-        return c + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+def sample_payload(events=6):
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    items = []
+    for i in range(27):
+        place, country, lat, lng = CITIES[i % len(CITIES)]
+        items.append({"id": i + 1, "title": f"{country}の街で起きた少し長めの見出しのニュース その{i}", "originalTitle": f"story {i}",
+                      "url": f"https://news.example/{i}", "location": {"lat": lat, "lng": lng, "name": place}, "country": country,
+                      "region": "中南米", "category": "暮らし", "score": 3, "sourceName": "example.com",
+                      "aiSummary": "一番大事なことを書いた1文目。続きの説明。" * 4, "aiSummaryIsHeadlineOnly": False,
+                      "publishedAt": now, "firstSeenAt": now, "imageUrl": None})
+    evs = [{"id": f"evt-{i}", "eventKey": f"event {i}", "title": f"世界の多くの国が伝えている出来事の見出し {i}", "summary": "要点。",
+            "summaryIsHeadlineOnly": False, "location": {"lat": 20 + i, "lng": 30 + i * 9, "name": "Cairo, Egypt"},
+            "countriesCount": 13 - i, "sourcesCount": 20, "countries": ["日本", "ケニア"], "rising": i == 0, "articles": []}
+           for i in range(events)]
+    return json.dumps({"generated_at": now, "items": items, "events": evs}, ensure_ascii=False)
 
 
 @pytest.fixture(scope="module")
 def browser():
     with sync_api.sync_playwright() as pw:
         try:
-            b = pw.chromium.launch()
+            b = pw.chromium.launch(args=ARGS)
         except Exception as e:  # ブラウザ未インストール
             pytest.skip(f"Chromiumを起動できません: {e}")
         yield b
         b.close()
 
 
-def open_page(browser, width, height, mobile=True, payload=None):
-    ctx = browser.new_context(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile, device_scale_factor=1)
-    pg = ctx.new_page()
-    data = payload or open(os.path.join(ROOT, "news_data.json"), encoding="utf-8").read()
-    html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
-    pg.route("http://sekanews.test/index.html", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html))
-    pg.route("**/news_data.json", lambda r: r.fulfill(status=200, content_type="application/json", body=data))
-    pg.route("**/tile.openstreetmap.org/**", lambda r: r.fulfill(status=200, content_type="image/png", body=_tile()))
-    for host in ("googletagmanager.com", "fonts.googleapis.com"):
-        pg.route(f"**/{host}/**", lambda r: r.abort())
-    try:
-        pg.goto("http://sekanews.test/index.html", timeout=30000)
-        pg.wait_for_function("typeof L !== 'undefined' && typeof map !== 'undefined'", timeout=20000)
-    except Exception as e:
+@pytest.fixture
+def open_page(browser):
+    contexts = []
+
+    def _open(width=390, height=844, mobile=True, payload=None):
+        ctx = browser.new_context(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile,
+                                  reduced_motion="reduce")
+        contexts.append(ctx)
+        ctx.add_init_script("try{localStorage.setItem('sekanews_seen','1')}catch(e){}")
+        pg = ctx.new_page()
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        data = payload or sample_payload()
+        html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
+        pg.route("http://sekanews.test/index.html", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html))
+        pg.route("**/news_data.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=data))
+        pg.route("https://tiles.openfreemap.org/**", lambda r: r.fulfill(
+            status=200, content_type="application/x-protobuf", body=b"", headers={"Access-Control-Allow-Origin": "*"}))
+        pg.route("https://tiles.openfreemap.org/planet", lambda r: r.fulfill(
+            status=200, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"},
+            body=json.dumps({"tilejson": "3.0.0", "tiles": ["https://tiles.openfreemap.org/stub/{z}/{x}/{y}.pbf"], "maxzoom": 14})))
+        for host in ("googletagmanager.com", "fonts.googleapis.com"):
+            pg.route(f"**/{host}/**", lambda r: r.abort())
+        try:
+            pg.goto("http://sekanews.test/index.html", timeout=30000)
+            pg.wait_for_function("typeof maplibregl !== 'undefined' && mapReady && state.loaded", timeout=20000)
+        except Exception as e:
+            pytest.skip(f"CDN(MapLibre)に届かないためスキップ: {e}")
+        pg.wait_for_timeout(500)
+        pg.errors = errors
+        return pg
+
+    yield _open
+    for ctx in contexts:
         ctx.close()
-        pytest.skip(f"CDN(Leaflet/Tailwind)に届かないためスキップ: {e}")
-    pg.wait_for_selector("#loading-overlay", state="hidden", timeout=20000)
-    pg.wait_for_timeout(600)
-    return ctx, pg
 
 
 def rect(pg, sel):
     return pg.evaluate("""(s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect();
-        const cs = getComputedStyle(e); return {l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, vis: cs.visibility !== 'hidden' && cs.display !== 'none'}; }""", sel)
+        const cs = getComputedStyle(e); return {l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height,
+        vis: cs.visibility !== 'hidden' && cs.display !== 'none' && r.height > 0}; }""", sel)
 
 
 def overlap(a, b):
     return not (a["r"] <= b["l"] or b["r"] <= a["l"] or a["b"] <= b["t"] or b["b"] <= a["t"])
 
 
-def test_mobile_initial_nothing_overlaps_and_attribution_is_visible(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        topbar, strip_head, strip, sheet = rect(pg, "#topbar"), rect(pg, "#event-strip-head"), rect(pg, "#event-strip-list"), rect(pg, "#sheet")
-        attr, zoom, peek = rect(pg, ".leaflet-control-attribution"), rect(pg, ".leaflet-control-zoom"), rect(pg, "#peek-label")
-        assert attr and attr["vis"] and zoom
-        assert not overlap(attr, sheet) and not overlap(zoom, sheet), "地図のクレジット・ズームがシートに隠れる"
-        assert attr["b"] <= sheet["t"] + 0.5 and attr["r"] <= 390.5
-        assert not overlap(topbar, sheet) and strip["t"] >= topbar["b"] - 0.5 and strip["b"] < sheet["t"]
-        assert strip_head["t"] >= topbar["b"]
-        # 上に重なる部品の合計は画面の高さの2割以内(地図が主役)
-        assert strip["b"] / 844 < 0.22, strip["b"]
-        text = pg.inner_text("#peek-label")
-        assert "この範囲のニュース" in text and "件" in text
-        assert "一覧をひらく" in pg.inner_text("#sheet-toggle")
-        # 画面の横にはみ出さない
-        assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
-    finally:
-        ctx.close()
+def small_targets(pg, scope="body"):
+    """画面内に見えていて押せる部品のうち、44pxに満たないもの(文章中のリンクと地図の出典は除く)。"""
+    return pg.evaluate("""(scope) => [...document.querySelector(scope).querySelectorAll('button, a.btn, input')].filter(e => {
+        if (e.closest('#credit') || e.closest('[inert]')) return false;
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+        if (!r.width || cs.visibility === 'hidden' || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return false;
+        const hit = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)));
+        if (!hit || !(e === hit || e.contains(hit))) return false;
+        return r.height < 43.5 || r.width < 43.5;
+    }).map(e => (e.id || e.className || e.textContent).toString().slice(0, 40) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height))""", scope)
 
 
-def test_mobile_touch_targets_are_at_least_44px(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        small = pg.evaluate("""() => {
-            const sels = ['#topbar button', '#sheet-head', '#sheet-toggle', '.event-chip', '#event-strip-head', '.leaflet-control-zoom a'];
-            const out = [];
-            sels.forEach(s => document.querySelectorAll(s).forEach(e => { const r = e.getBoundingClientRect();
-                if (r.width && r.height && (r.height < 43.5 || r.width < 43.5) && s !== '#sheet-toggle' && s !== '#event-strip-head') out.push([s, Math.round(r.width), Math.round(r.height)]); }));
-            return out; }""")
-        assert small == [], small
-        pg.evaluate("setSheetState('half')")
-        pg.wait_for_timeout(500)
-        small = pg.evaluate("""() => { const out = []; document.querySelectorAll('.seg, .news-row').forEach(e => { const r = e.getBoundingClientRect();
-            if (r.height && r.height < 43.5) out.push([e.className, Math.round(r.height)]); }); return out; }""")
-        assert small == [], small
-    finally:
-        ctx.close()
+def check_home(pg, width, height):
+    top, events, sheet, credit, reticle = (rect(pg, s) for s in ("#top", "#events", "#sheet", "#credit", "#reticle"))
+    story, nxt = rect(pg, "#card .c-story"), rect(pg, "#next-btn")
+    assert story["vis"] and nxt["vis"]
+    assert 0 <= story["l"] and story["r"] <= width + 0.5 and nxt["b"] <= height + 0.5, "カードと「次の街」は画面内"
+    assert credit["vis"] and not overlap(credit, rect(pg, "#card"))
+    assert not overlap(reticle, sheet) and not overlap(reticle, events) and not overlap(reticle, top)
+    assert not overlap(events, sheet) and events["t"] >= rect(pg, "#tools")["b"] - 0.5
+    assert pg.evaluate("document.documentElement.scrollWidth") <= width
 
 
-def test_mobile_sheet_toggles_with_a_finger_tap(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        pg.tap("#sheet-head")
-        pg.wait_for_timeout(500)
-        assert pg.evaluate("sheetState") == "half"
-        pg.tap("#sheet-head")
-        pg.wait_for_timeout(500)
-        assert pg.evaluate("sheetState") == "peek"
-    finally:
-        ctx.close()
+@pytest.mark.parametrize("width,height", [(390, 844), (320, 568), (430, 932)])
+def test_mobile_home_nothing_overlaps(open_page, width, height):
+    pg = open_page(width, height)
+    check_home(pg, width, height)
+    assert small_targets(pg) == []
+    assert not pg.errors
 
 
-def test_mobile_sheet_expands_with_tap_and_collapses_and_does_not_cover_topbar(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        pg.click("#sheet-head")
-        pg.wait_for_timeout(500)
-        half = rect(pg, "#sheet")
-        assert 330 < half["h"] < 520
-        assert "とじる" in pg.inner_text("#sheet-toggle")
-        assert pg.is_visible(".seg")
-        pg.evaluate("setSheetState('full')")
-        pg.wait_for_timeout(500)
-        full, topbar = rect(pg, "#sheet"), rect(pg, "#topbar")
-        assert full["t"] >= topbar["b"] - 0.5, "全部ひらいても上のバーは隠さない"
-        pg.click("#sheet-head")
-        pg.wait_for_timeout(500)
-        assert rect(pg, "#sheet")["h"] < 215
-        # 閉じている間は中身(タブ)にフォーカスできない
-        assert not rect(pg, "#sheet-body")["vis"]
-    finally:
-        ctx.close()
+def test_next_city_button_moves_the_map_and_the_card(open_page):
+    pg = open_page()
+    seen = []
+    for _ in range(4):
+        seen.append(pg.inner_text("#card .c-city"))
+        pg.click("#next-btn")
+        pg.wait_for_timeout(200)
+        d = pg.evaluate("Math.abs(map.getCenter().lat - selectedCity().lat)")
+        assert d < 0.5, "選んだ街が照準に来る"
+    assert len(set(seen)) == 4
+    pg.click("#prev-btn")
+    assert pg.inner_text("#card .c-city") == seen[-1]
 
 
-def test_mobile_detail_filter_and_menu_open_full_and_can_close(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        pg.evaluate("goToNews(newsData[0].id)")
-        pg.wait_for_timeout(500)
-        d = rect(pg, "#detail")
-        assert d["vis"] and d["t"] < 40 and d["b"] >= 843 and d["w"] >= 389
-        pg.click("#detail .back-btn")
-        pg.wait_for_timeout(500)
-        assert not rect(pg, "#detail")["vis"]
-        pg.click("#filter-btn")
-        pg.wait_for_timeout(500)
-        f = rect(pg, "#filter-sheet")
-        assert f["vis"] and f["b"] >= 843
-        assert pg.is_visible("#filter-apply") and "件を見る" in pg.inner_text("#filter-apply")
-        pg.click("#legend-container .fchip >> nth=0")
-        assert pg.inner_text("#filter-badge") == "1"
-        pg.click("#filter-reset")
-        assert pg.inner_text("#filter-badge") == ""
-        pg.click("#filter-apply")
-        pg.wait_for_timeout(500)
-        assert not rect(pg, "#filter-sheet")["vis"]
-        pg.click("#menu-btn")
-        assert rect(pg, "#menu")["vis"] and "ダークモード" in pg.inner_text("#menu")
-    finally:
-        ctx.close()
+def test_tapping_a_dot_selects_that_city(open_page):
+    pg = open_page()
+    target = pg.evaluate("""() => { const c = state.cities.slice(1).find(c => { const p = map.project([c.lng, c.lat]);
+        const el = document.elementFromPoint(p.x, p.y); return el && el.tagName === 'CANVAS' && distanceDeg(map.getCenter(), c) < 60; });
+        if (!c) return null; const p = map.project([c.lng, c.lat]); return {key: c.key, x: p.x, y: p.y}; }""")
+    if not target:
+        pytest.skip("表側に2つ目の街が無い")
+    pg.wait_for_timeout(300)
+    pg.mouse.click(target["x"], target["y"])
+    pg.wait_for_timeout(500)
+    assert pg.evaluate("state.cityKey") == target["key"]
 
 
-def test_mobile_search_takes_over_top_bar_and_filters(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        pg.click("#search-open")
-        assert pg.is_visible("#search-input") and not pg.is_visible("#filter-btn")
-        pg.fill("#search-input", "zzzz-no-match")
-        pg.wait_for_timeout(500)
-        assert "0件" in pg.inner_text("#peek-label") or pg.evaluate("filteredNews().length") == 0
-        pg.click("#search-close")
-        assert pg.is_visible("#filter-btn")
-        assert pg.evaluate("filteredNews().length") == pg.evaluate("newsData.length")
-    finally:
-        ctx.close()
+def test_headline_opens_detail_and_back_returns_to_the_map(open_page):
+    pg = open_page()
+    pg.click("#card .c-story")
+    pg.wait_for_selector("#detail.on")
+    pg.wait_for_timeout(400)
+    r = rect(pg, "#detail")
+    assert r["w"] >= 389 and r["b"] >= 843
+    assert small_targets(pg, "#detail") == []
+    pg.go_back()
+    pg.wait_for_timeout(400)
+    assert pg.evaluate("document.getElementById('detail').classList.contains('on')") is False
+    pg.click("#card .c-story")
+    pg.wait_for_timeout(300)
+    pg.click("#detail .back")
+    pg.wait_for_timeout(400)
+    assert pg.evaluate("[!!detail, location.hash]") == [False, ""]
 
 
-def test_desktop_panel_on_left_and_map_attribution_free(browser):
-    ctx, pg = open_page(browser, 1280, 800, mobile=False)
-    try:
-        sheet, mp, attr, topbar = rect(pg, "#sheet"), rect(pg, "#map"), rect(pg, ".leaflet-control-attribution"), rect(pg, "#topbar")
-        assert sheet["l"] == 0 and 380 <= sheet["w"] <= 440 and sheet["t"] >= topbar["b"] - 0.5
-        assert mp["l"] >= sheet["r"] - 0.5, "地図はパネルの右"
-        assert attr and not overlap(attr, sheet)
-        assert pg.is_visible("#search-input") and pg.is_visible("#sheet-tabs")
-        assert not pg.is_visible("#sheet-toggle")
-        pg.evaluate("goToEvent(0)")
-        pg.wait_for_timeout(500)
-        d = rect(pg, "#detail")
-        assert d["vis"] and d["l"] == 0 and d["w"] < 460
-    finally:
-        ctx.close()
+def drag(pg, x, y, dy):
+    pg.mouse.move(x, y)
+    pg.mouse.down()
+    for i in range(1, 9):
+        pg.mouse.move(x, y + dy * i / 8)
+        pg.wait_for_timeout(16)
+    pg.wait_for_timeout(150)
+    pg.mouse.up()
+    pg.wait_for_timeout(600)
 
 
-def test_six_events_strip_scrolls_sideways_and_tier_badges_show(browser):
-    d = json.load(open(os.path.join(ROOT, "news_data.json"), encoding="utf-8"))
-    base = d["events"][0]
-    d["events"] = [{**base, "id": f"e{i}", "title": f"出来事{i}" + "あ" * 20, "tier": t, "countriesCount": c, "rising": i % 2 == 0,
-                    "location": {"lat": 10 + i * 5, "lng": 10 + i * 8, "name": f"p{i}"}}
-                   for i, (t, c) in enumerate([("major", 13), ("big", 10), ("big", 8), ("notable", 6), ("notable", 5), ("notable", 4), ("notable", 4)])]
-    ctx, pg = open_page(browser, 390, 844, payload=json.dumps(d, ensure_ascii=False))
-    try:
-        chips = pg.locator(".event-chip")
-        assert chips.count() == 6
-        assert pg.evaluate("document.querySelector('#event-strip-list').scrollWidth > document.querySelector('#event-strip-list').clientWidth")
-        badges = pg.locator(".event-chip .tier-badge").all_inner_texts()
-        assert badges == ["特大", "大事件", "大事件", "注目", "注目", "注目"]
-        chips.nth(0).click()
-        pg.wait_for_timeout(600)
-        assert rect(pg, "#detail")["vis"] and "特大" in pg.inner_text("#detail-content")
-    finally:
-        ctx.close()
+def test_sheet_can_be_dragged_up_and_down(open_page):
+    pg = open_page()
+    g = rect(pg, "#grab")
+    drag(pg, 195, g["t"] + 6, -260)
+    assert pg.evaluate("state.sheet") == "half"
+    assert small_targets(pg, "#sheet") == []
+    g = rect(pg, "#browse-head")
+    drag(pg, 120, g["t"] + 20, -330)
+    assert pg.evaluate("state.sheet") == "full"
+    assert rect(pg, "#sheet")["t"] >= 0
+    g = rect(pg, "#browse-head")
+    drag(pg, 120, g["t"] + 20, 640)
+    assert pg.evaluate("state.sheet") == "peek"
+    check_home(pg, 390, 844)
 
 
-def test_mobile_sheet_can_be_dragged_with_a_finger(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        cdp = ctx.new_cdp_session(pg)
-
-        def swipe(dy, steps=12):
-            box = pg.locator("#sheet-grab").bounding_box()
-            x, y = 200, box["y"] + 25
-            cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
-            for i in range(1, steps + 1):
-                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y + dy * i / steps}]})
-                pg.wait_for_timeout(16)
-            cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-            pg.wait_for_timeout(500)
-            return pg.evaluate("sheetState")
-
-        assert swipe(-250) == "half"
-        assert swipe(-300) == "full"
-        assert swipe(700) in ("peek", "half")
-    finally:
-        ctx.close()
+def test_list_button_opens_half_and_keeps_the_city_on_screen(open_page):
+    pg = open_page()
+    pg.click("#list-btn")
+    pg.wait_for_timeout(700)
+    sheet, reticle = rect(pg, "#sheet"), rect(pg, "#reticle")
+    assert 844 * 0.5 < 844 - sheet["t"] < 844 * 0.62
+    assert reticle["b"] <= sheet["t"], "一覧を開いても、選んだ街は見えている"
 
 
-def _with_events(n):
-    d = json.load(open(os.path.join(ROOT, "news_data.json"), encoding="utf-8"))
-    base = d["events"][0] if d.get("events") else None
-    d["events"] = [] if (n == 0 or not base) else [{**base, "id": f"e{i}", "location": {"lat": 31 + i, "lng": 35 + i, "name": "p"}} for i in range(n)]
-    return json.dumps(d, ensure_ascii=False)
+@pytest.mark.parametrize("opener,panel", [("#search-btn", "#search"), ("#filter-btn", "#filter"), ("#menu-btn", "#menu")])
+def test_panels_open_and_close_with_escape(open_page, opener, panel):
+    pg = open_page()
+    pg.click(opener)
+    pg.wait_for_timeout(400)
+    assert pg.evaluate(f"document.querySelector('{panel}').classList.contains('on')")
+    r = rect(pg, panel)
+    assert r["vis"] and r["l"] >= -0.5 and r["r"] <= 390.5 and r["b"] <= 844.5
+    assert small_targets(pg, panel) == []
+    pg.keyboard.press("Escape")
+    pg.wait_for_timeout(400)
+    assert not pg.evaluate(f"document.querySelector('{panel}').classList.contains('on')")
 
 
-def test_one_event_strip_collapsed_hides_card_and_expanded_has_sane_width(browser):
-    ctx, pg = open_page(browser, 390, 844, payload=_with_events(1))
-    try:
-        assert pg.locator(".event-chip").count() == 1
-        w = rect(pg, ".event-chip")["w"]
-        assert 300 <= w <= 342, w  # 82vw=320 前後。1件でも細い縦長にならない
-        assert rect(pg, ".event-chip")["h"] < 130
-        pg.click("#event-strip-head")
-        pg.wait_for_timeout(300)
-        assert not rect(pg, "#event-strip-list")["vis"] and rect(pg, ".event-chip")["w"] == 0
-        assert rect(pg, "#event-strip")["h"] < 50  # ピルだけ
-        pg.click("#event-strip-head")
-        pg.wait_for_timeout(300)
-        assert rect(pg, ".event-chip")["w"] >= 300
-    finally:
-        ctx.close()
+def test_event_strip_scrolls_sideways_and_zero_events_hides_it(open_page):
+    pg = open_page()
+    assert pg.evaluate("document.querySelectorAll('#events-list .ev-chip').length") == 6
+    assert pg.evaluate("(() => { const l = document.getElementById('events-list'); return l.scrollWidth > l.clientWidth; })()")
+    assert rect(pg, "#events")["b"] < 844 * 0.25, "地図が主役"
+    quiet = open_page(payload=sample_payload(events=0))
+    assert not rect(quiet, "#events")["vis"]
+    check_reticle = rect(quiet, "#reticle")
+    assert check_reticle["t"] > rect(quiet, "#top")["b"]
 
 
-def test_zero_events_no_strip(browser):
-    ctx, pg = open_page(browser, 390, 844, payload=_with_events(0))
-    try:
-        assert not rect(pg, "#event-strip")["vis"]
-        assert pg.locator(".event-pulse").count() == 0
-    finally:
-        ctx.close()
-
-
-def test_event_tooltip_is_not_a_narrow_column_and_circle_is_smaller_at_world_zoom(browser):
-    ctx, pg = open_page(browser, 390, 844, payload=_with_events(1))
-    try:
-        pg.evaluate("eventLayer.eachLayer(m => m.openTooltip())")
-        pg.wait_for_timeout(300)
-        tt = rect(pg, ".leaflet-tooltip")
-        assert tt["w"] >= 150 and tt["h"] < 120, tt
-        d = rect(pg, ".event-pulse")
-        assert 44 <= d["w"] <= 90, d
-    finally:
-        ctx.close()
-
-
-def test_peek_shows_headlines_and_cluster_tap_lists_news_without_zooming(browser):
-    ctx, pg = open_page(browser, 390, 844)
-    try:
-        cards = pg.locator("#peek-news .peek-card")
-        assert cards.count() >= 1 and rect(pg, "#peek-news")["vis"]
-        assert len(pg.inner_text("#peek-news").strip()) > 10
-        sheet, attr = rect(pg, "#sheet"), rect(pg, ".leaflet-control-attribution")
-        assert attr["b"] <= sheet["t"] + 0.5
-        z0 = pg.evaluate("map.getZoom()")
-        pg.evaluate("document.querySelector('.leaflet-marker-icon.marker-cluster') && document.querySelector('.leaflet-marker-icon.marker-cluster').click()")
-        pg.wait_for_timeout(500)
-        assert pg.evaluate("map.getZoom()") == z0, "クラスタを押しても拡大しない"
-        assert pg.evaluate("sheetState") == "half" and pg.evaluate("activeTab") == "cluster"
-        assert pg.locator("#sheet-list .news-row").count() >= 2
-        assert pg.locator(".cluster-zoom").count() == 1
-        pg.locator("#sheet-list .news-row").first.click()
-        pg.wait_for_timeout(600)
-        assert rect(pg, "#detail")["vis"]
-    finally:
-        ctx.close()
+@pytest.mark.parametrize("width,height,mobile", [(1440, 900, False), (1024, 700, False), (844, 390, True)])
+def test_wide_screens_use_a_side_panel(open_page, width, height, mobile):
+    pg = open_page(width, height, mobile=mobile)
+    sheet, reticle, events = rect(pg, "#sheet"), rect(pg, "#reticle"), rect(pg, "#events")
+    assert sheet["l"] <= 0.5 and sheet["w"] <= 421 and sheet["h"] >= height - 0.5
+    assert reticle["l"] > sheet["r"]
+    assert not events["vis"] or events["l"] >= sheet["r"] - 0.5
+    assert rect(pg, "#card .c-story")["b"] <= height
+    assert pg.evaluate("document.documentElement.scrollWidth") <= width
+    assert not pg.errors
