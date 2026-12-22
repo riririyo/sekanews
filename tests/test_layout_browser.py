@@ -280,3 +280,27 @@ def test_wide_screens_use_a_side_panel(open_page, width, height, mobile):
     assert rect(pg, "#card .c-story")["b"] <= height
     assert pg.evaluate("document.documentElement.scrollWidth") <= width
     assert not pg.errors
+
+
+def test_card_buttons_are_disabled_until_the_first_city_is_ready(browser):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    try:
+        pg = ctx.new_page()
+        html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
+        held = []                                                 # ニュースの応答を止めて、読み込み中のままにする
+        pg.route("http://sekanews.test/index.html", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html))
+        pg.route("**/news_data.json*", lambda r: held.append(r))
+        for host in ("googletagmanager.com", "fonts.googleapis.com", "tiles.openfreemap.org"):
+            pg.route(f"**/{host}/**", lambda r: r.abort())
+        pg.goto("http://sekanews.test/index.html", wait_until="domcontentloaded", timeout=30000)
+        pg.wait_for_timeout(1000)
+        for sel in ("#prev-btn", "#list-btn", "#next-btn"):
+            assert pg.is_disabled(sel), sel
+            assert float(pg.evaluate(f"getComputedStyle(document.querySelector('{sel}')).opacity")) < 0.5
+        if not held:
+            pytest.skip("CDN(MapLibre)に届かないためスキップ")
+        held[0].fulfill(status=200, content_type="application/json", body=sample_payload())
+        for sel in ("#prev-btn", "#list-btn", "#next-btn"):
+            pg.wait_for_selector(f"{sel}:not([disabled])", timeout=20000)
+    finally:
+        ctx.close()

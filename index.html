@@ -234,7 +234,7 @@
         .btn { height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 700; background: var(--surface-2); text-decoration: none; white-space: nowrap; min-width: 0; text-align: center; }
         .btn.primary { background: var(--primary); color: var(--primary-ink); }
         .btn:active { transform: scale(.97); }
-        .btn:disabled { opacity: .35; cursor: default; }
+        .btn:disabled { opacity: .35; cursor: default; transform: none; }
         #next-btn { justify-content: space-between; padding: 0 8px 0 16px; }
         #next-btn .lbl { flex-shrink: 0; }
         #next-btn.solo { justify-content: center; position: relative; }
@@ -437,13 +437,13 @@
                 <div class="skel" style="width:66%"></div>
             </div>
             <div id="card-nav">
-                <button type="button" class="btn" id="prev-btn" data-act="prev" aria-label="前の街">
+                <button type="button" class="btn" id="prev-btn" data-act="prev" aria-label="前の街" disabled>
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>
                 </button>
-                <button type="button" class="btn" id="list-btn" data-act="open">
+                <button type="button" class="btn" id="list-btn" data-act="open" disabled>
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></svg>一覧
                 </button>
-                <button type="button" class="btn primary" id="next-btn" data-act="next">
+                <button type="button" class="btn primary" id="next-btn" data-act="next" disabled>
                     <span class="lbl">次の街</span><span id="next-name"></span>
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>
                 </button>
@@ -1401,7 +1401,7 @@
             if (state.failed) {
                 html = '<div class="c-empty"><p>ニュースを読み込めませんでした。<br>通信の状態を確認して、もう一度お試しください。</p><button type="button" class="btn primary" style="margin-top:10px;padding:0 20px" data-act="reload">再読み込み</button></div>';
             } else if (!state.loaded || intro) {
-                return;      // 読み込み中の表示のまま
+                return;      // 読み込み中の表示のまま(下のボタンも押せないまま)
             } else if (city) {
                 const it = city.top;
                 html = `<button type="button" class="c-head" data-act="open">
@@ -1448,6 +1448,7 @@
             const lbl = $('next-btn').querySelector('.lbl');
             if (lbl) lbl.textContent = city || !next ? '次の街' : preview ? 'この街へ' : '近くの街';
             $('prev-btn').disabled = $('next-btn').disabled = state.cities.length < 1;
+            $('list-btn').disabled = false;
             markSelected();
             updateCityLabels();
             if (!map || !map.isMoving()) settleReticle();
@@ -1468,7 +1469,7 @@
         }
         function step(dir) {
             const n = state.cities.length;
-            if (!n) return;
+            if (!n || intro) return;      // 街のカードが出る前は、スワイプやキーでも動かさない
             const i = cityIndex(state.cityKey);
             const target = i < 0 ? (state.nearest || state.cities[0]) : state.cities[(i + dir + n) % n];
             selectCity(target.key);
