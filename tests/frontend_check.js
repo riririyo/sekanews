@@ -33,7 +33,7 @@ function makeEl(id) {
     setAttribute(k, v) { this._attrs[k] = String(v); },
     getAttribute(k) { return k in this._attrs ? this._attrs[k] : null; },
     addEventListener(t, fn) { (listeners[t] = listeners[t] || []).push(fn); },
-    removeEventListener() {}, appendChild() {}, remove() {}, focus() {}, blur() {}, setPointerCapture() {},
+    removeEventListener() {}, appendChild() {}, remove() {}, focus() {}, blur() {}, setPointerCapture() {}, childNodes: [],
     querySelector(s) { return (children[s] = children[s] || makeEl(s)); }, querySelectorAll() { return []; }, closest() { return null; },
     getBoundingClientRect() { return { top: 0, left: 0, width: 390, height: 844 }; },
   };
@@ -199,11 +199,35 @@ test('地図を回して離すと照準の街を拾う。何も無い場所で�
   assert.strictEqual(h.ev('state.cityKey'), b.key, '下見のカードを押すとその街へ');
 });
 
-test('画像が無い記事にはサムネイルの枠を作らない。読み込みに失敗した画像は消す', async () => {
-  const h = await load(payload([item(1), item(2, { imageUrl: 'https://img.example/a.jpg' })]));
-  h.act('open'); h.act('tab', { v: 'new' });
-  assert.strictEqual(count(h.html('list'), '<img class="thumb"'), 1);
-  assert.ok(h.html('list').includes('onerror="this.remove()"'));
+test('大きく出す1本は画像のある記事。画像が無い記事に枠は作らず、壊れた画像は別の記事に差し替える', async () => {
+  const h = await load(payload([item(1), item(2, { imageUrl: 'https://img.example/a.jpg' }), item(3)]));
+  const list = h.html('list');
+  assert.strictEqual(count(list, '<img '), 1);
+  assert.strictEqual(count(list, 'class="lead"'), 1);
+  assert.strictEqual(count(list, 'class="row"'), 2);
+  assert.ok(list.includes('onerror="imgBad(this)"'));
+  h.ev("brokenImages.add('https://img.example/a.jpg'); renderFeed()");
+  assert.ok(!h.html('list').includes('<img ') && !h.html('list').includes('lead-img'));
+});
+
+test('行の順番は見出し→要約1文→場所と時刻。推測の要約や見出しの言い直しは出さない。ジャンルは色と読み上げ名', async () => {
+  const h = await load(payload([item(1, { title: '公園の池にカモが帰ってきた', aiSummary: '市の担当者は水質の改善が理由だと説明した。次の文。', category: '動物' }),
+    item(2, { aiSummaryIsHeadlineOnly: true, aiSummary: '推測の文。' }), item(3, { title: '公園の池にカモが帰ってきた話', aiSummary: '公園の池にカモが帰ってきた。' })]));
+  const list = h.html('list');
+  assert.strictEqual(count(list, 'class="h-sum"'), 1);
+  assert.ok(list.includes('<span class="h-sum">市の担当者は水質の改善が理由だと説明した。</span>'));
+  assert.ok(list.indexOf('h-title') < list.indexOf('h-sum') && list.indexOf('h-sum') < list.indexOf('h-meta'));
+  assert.ok(list.includes('<span class="sr-only">動物</span>') && !list.includes('class="genre"'));
+});
+
+test('地名に国名が重ならない。見出しの末尾の媒体名は画面側でも落とす', async () => {
+  const h = await load(payload([item(1, { placeJa: 'クライストチャーチ, ニュージーランド', country: 'ニュージーランド', title: '犬を無事に救出（upi.com）', sourceName: 'upi.com' })]));
+  assert.ok(h.html('list').includes('ニュージーランド・クライストチャーチ</span>'));
+  assert.ok(h.html('list').includes('>犬を無事に救出<') && !h.html('list').includes('upi.com'));
+  const clean = (t, s) => { h.ctx.__a = [t, s]; return h.ev('cleanHeadline(__a[0], __a[1])'); };
+  assert.strictEqual(clean('メトロケーブルが営業再開 | エル・コロンビアーノ', 'El Colombiano'), 'メトロケーブルが営業再開');
+  assert.strictEqual(clean('交通事故で14人死亡（公式）', 'Abidjan.net News'), '交通事故で14人死亡（公式）');
+  assert.strictEqual(clean('見てください：タイでカピバラを回収', 'x'), 'タイでカピバラを回収');
 });
 
 test('おすすめ順は同じ国・近所が続かない。同じ地名の記事は1つの街にまとまる', async () => {
@@ -239,7 +263,7 @@ test('詳細: 1文目を太字にし、本文からの要約と見出しから�
   assert.ok(/元記事を読む/.test(h.html('detail-foot')) && /保存/.test(h.html('detail-foot')));
   assert.ok(h.html('detail-content').includes('原文の見出し: test story 4'));
   const d = h.html('detail-content');
-  assert.ok(d.indexOf('class="share"') > 0 && d.indexOf('class="share"') < d.indexOf('class="d-summary"'), '共有は要約より上(下の固定ボタンに隠れない)');
+  assert.ok(d.indexOf('class="share"') > d.indexOf('class="d-summary"'), '読み進めを邪魔しないよう、共有は要約の後');
   assert.ok(!/AI(が|によ|厳選)/.test(html.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), 'AIっぽい言い回しを使わない');
 });
 
@@ -253,6 +277,23 @@ test('詳細は履歴に積み、戻る操作で閉じる', async () => {
   h.act('back');
   assert.ok(!h.getEl('detail').classList.contains('on'));
   assert.ok(h.rec.history.some(x => x[0] === 'back'));
+});
+
+test('詳細の左右送り: 開いた一覧の並びで前後に移り、履歴は増やさない。戻るは1回で閉じる', async () => {
+  const h = await load(payload([item(1), item(2), item(3), item(4)]));
+  const order = Array.from(h.ev('orders.feed'));
+  h.act('item', { key: order[1] });
+  assert.strictEqual(h.getEl('detail-pos').textContent, '2 / 4');
+  h.act('detail-next');
+  assert.strictEqual(h.location.hash, '#news=' + order[2]);
+  h.act('detail-next'); h.act('detail-next');
+  assert.ok(h.location.hash.endsWith(order[3]) && h.getEl('detail-next').disabled);
+  h.act('detail-prev');
+  assert.ok(h.location.hash.endsWith(order[2]));
+  assert.strictEqual(h.rec.history.filter(x => x[0] === 'push').length, 1);
+  const before = h.ev('state.cityKey');
+  h.act('back');
+  assert.strictEqual(h.ev('state.cityKey'), before, '閉じても一覧の街は変わらない');
 });
 
 test('固有リンク: #news=キー(昔の数字も) と #event=ID で詳細が開き、下に素のページを敷く', async () => {
@@ -277,6 +318,8 @@ test('出来事: 段階→急上昇→国数の順で最大6件。壊れたも�
   assert.deepStrictEqual(Array.from(h.ev('state.events.map(e => e.tier)')).slice(0, 4), ['major', 'big', 'big', 'notable']);
   const list = h.html('events-list');
   assert.strictEqual(count(list, 'class="ev-chip'), 6);
+  assert.strictEqual(count(h.html('feed-events-list'), 'class="ev-chip'), 8);
+  assert.ok(!h.getEl('feed-events').hidden);
   assert.ok(list.includes('>特大<') && list.includes('>大事件<') && list.includes('>注目<') && list.includes('急上昇'));
   assert.ok(!h.getEl('events').hidden);
   assert.strictEqual(h.rec.markers.length, 8);
@@ -294,25 +337,21 @@ test('出来事を選ぶ: その場所へ回して詳細(国数・媒体数・�
   assert.ok(h.html('card-body').includes('出来事evt-y') && h.html('card-body').includes('12カ国'));
 });
 
-test('出来事が0件(eventsが無い/空)なら帯を出さない。出来事タブは説明を出す', async () => {
+test('出来事が0件(eventsが無い/空)なら、帯も一覧の中の出来事も出さない', async () => {
   for (const p of [{ items: [item(1)] }, payload([item(1)])]) {
     const h = await load(p);
-    assert.ok(h.getEl('events').hidden);
+    assert.ok(h.getEl('events').hidden && h.getEl('feed-events').hidden);
     assert.strictEqual(h.rec.markers.length, 0);
-    h.act('open'); h.act('tab', { v: 'events' });
-    assert.ok(h.html('list').includes('いまは大きな出来事はありません'));
   }
 });
 
-test('一覧: タブは この街/新着/出来事/保存。新着は新しい順で40件ずつ', async () => {
+test('一覧: この街のニュースが先、続けてほかの街を新しい順に40件ずつ', async () => {
   const items = Array.from({ length: 50 }, (_, i) => item(i, { location: { lat: (i % 10) * 12 - 50, lng: (i % 50) * 7 - 170, name: `T${i}, L` } }));
   const h = await load(payload(items));
-  h.act('open');
-  for (const label of ['この街', '新着', '出来事', '保存']) assert.ok(h.html('tabs').includes(label), label);
-  h.act('tab', { v: 'new' });
-  const list = h.html('list');
-  assert.strictEqual(count(list, 'class="row"'), 40);
-  assert.ok(list.indexOf('テストの記事0<') < list.indexOf('テストの記事5<') && list.includes('残り10件'));
+  const list = h.html('list'), here = h.ev('selectedCity().top.title');
+  assert.ok(list.indexOf(here) < list.indexOf('ほかの街のニュース'));
+  assert.strictEqual(count(list, 'class="row"'), 41);
+  assert.ok(list.includes('残り9件'));
   h.act('more');
   assert.strictEqual(count(h.html('list'), 'class="row"'), 50);
 });
@@ -325,8 +364,11 @@ test('保存: 地図から消えた後も読めるように中身ごと端末に
   assert.strictEqual(saved[0].title, 'テストの記事1');
   assert.ok(h.html('detail-foot').includes('保存済み'));
   const later = await load(payload([item(2)]), { store: h.store });
-  later.act('open'); later.act('tab', { v: 'saved' });
-  assert.ok(later.html('list').includes('テストの記事1'));
+  later.act('saved');
+  assert.ok(later.html('list').includes('テストの記事1') && !later.html('list').includes('テストの記事2'));
+  assert.ok(later.html('feed-title').includes('保存したニュース') && !later.html('list').includes('もっと見る'));
+  later.act('saved');
+  assert.ok(later.html('list').includes('テストの記事2'));
   h.act('save');
   assert.strictEqual(JSON.parse(h.store.sekanews_saved).length, 0);
 });
@@ -351,6 +393,35 @@ test('絞り込み: ジャンルは決まった順で複数えらべる。0件�
   assert.ok(!h.getEl('f-country-sec').hidden && h.html('f-country').includes('国2'));
   h.act('reset');
   assert.strictEqual(h.ev('filterCount()'), 0);
+});
+
+test('ジャンルの早押し: すべて・ほっこり・動物・珍ニュースの順。一覧と点を同時に絞り、絞り込み画面とそろう', async () => {
+  const h = await load(payload([item(1, { category: '動物' }), item(2, { category: '政治' })]));
+  const chips = () => h.html('chips');
+  const at = v => chips().indexOf(`data-v="${v}"`);
+  assert.ok(at('') < at('ほっこり') && at('ほっこり') < at('動物') && at('動物') < at('珍ニュース') && at('珍ニュース') < at('政治'));
+  assert.strictEqual(at('経済'), -1);
+  h.act('quick', { v: '動物' });
+  assert.strictEqual(h.rec.sourceData.features.length, 1);
+  assert.ok(!h.html('list').includes('テストの記事2'));
+  assert.ok(chips().includes('data-v="動物" aria-pressed="true"'));
+  h.act('filter');
+  assert.ok(h.html('f-genre').includes('data-v="動物" aria-pressed="true"'));
+  h.act('quick', { v: 'ほっこり' });
+  assert.ok(h.html('list').includes('この条件に合うニュースはありません') && h.html('list').includes('data-act="clear"'));
+  h.act('quick', { v: '' });
+  assert.strictEqual(h.rec.sourceData.features.length, 2);
+});
+
+test('画面の3段階: 最初は上に地球儀・下に一覧。広げる/戻る。地図が使えなければ一覧が全画面', async () => {
+  const h = await load(sample);
+  assert.strictEqual(h.ev('state.view'), 'split');
+  h.act('globe-large'); assert.strictEqual(h.ev('state.view'), 'globe');
+  h.act('open'); assert.strictEqual(h.ev('state.view'), 'split');
+  h.act('saved-open'); assert.strictEqual(h.ev('state.view'), 'feed');
+  h.act('globe'); assert.strictEqual(h.ev('state.view'), 'split');
+  const n = await load(sample, { noMap: true });
+  assert.strictEqual(n.ev('state.view'), 'feed');
 });
 
 test('検索: 街・国・見出しで探せる。見つからないときは案内', async () => {
@@ -380,15 +451,13 @@ test('XSS: タイトル・地名・国名・媒体名はエスケープし、jav
     articles: [{ title: bad, url: 'javascript:alert(3)', sourceName: bad, country: bad }, { title: bad, url: 'https://ok.example/"><img src=x>', sourceName: bad, country: bad }],
   });
   const h = await load(payload([evil, item(2, { country: bad, region: '西欧' })], [ev]));
-  h.act('open'); h.act('tab', { v: 'new' });
   h.act('filter'); h.act('region', { v: '西欧' }); h.act('reset');
   h.act('search'); h.getEl('search-input').value = 'img'; h.ev('renderSearch()');
   const snapshots = [h.allHtml()];
   h.act('item', { key: h.ev('itemKey(state.items[0])') });
-  h.act('save'); h.act('tab', { v: 'saved' });
+  h.act('save'); h.act('saved');
   snapshots.push(h.allHtml());
   h.act('event', { id: ev.id });
-  h.act('tab', { v: 'events' });
   snapshots.push(h.allHtml());
   for (const s of snapshots) {
     assert.ok(!s.includes('<img src=x'), 'エスケープ漏れ: ' + s.slice(s.indexOf('<img src=x') - 100, s.indexOf('<img src=x') + 50));
@@ -432,6 +501,7 @@ test('地図が使えない端末でも、カードと一覧で読める', async
   assert.ok(h.html('card-body').includes('c-title'));
   h.act('next');
   assert.strictEqual(h.ev('cityIndex(state.cityKey)'), 1);
+  assert.ok(h.html('list').includes('class="lead"') || h.html('list').includes('class="row"'));
 });
 
 test('読み込みに失敗したら、理由と再読み込みボタンを出す', async () => {
@@ -441,13 +511,13 @@ test('読み込みに失敗したら、理由と再読み込みボタンを出�
 
 test('更新が長く止まっていたら一覧で知らせる', async () => {
   const h = await load({ generated_at: iso(30), items: [item(1)] });
-  h.act('open');
   assert.ok(h.html('list').includes('更新が長時間止まっている'));
 });
 
-test('PC幅では一覧が最初から出る。テーマは端末に覚える', async () => {
+test('PC幅では左に一覧が最初から出る。テーマは端末に覚える', async () => {
   const h = await load(sample, { desktop: true });
   assert.ok(h.html('list').includes('class="row"'));
+  assert.strictEqual(h.ev('state.view'), 'split');
   h.act('theme', { v: 'dark' });
   assert.strictEqual(h.ctx.document.documentElement.getAttribute('data-theme'), 'dark');
   assert.strictEqual(h.store.sekanews_theme, 'dark');
@@ -458,7 +528,7 @@ test('PC幅では一覧が最初から出る。テーマは端末に覚える', 
 test('地図の出典表記と、指で押せる大きさ(CSS)', async () => {
   assert.ok(/id="credit"[\s\S]{0,400}openstreetmap\.org\/copyright/.test(html), 'OpenStreetMapの帰属表示');
   const rule = sel => (css.match(new RegExp(`(?:^|\\n)\\s*${sel.replace(/[.#]/g, '\\$&')}\\s*\\{([^}]*)\\}`)) || [])[1] || '';
-  for (const sel of ['.fab', '.btn', '.back', '.icon-btn', '.ev-mark']) assert.ok(/height:\s*44px/.test(rule(sel)), sel + ' は44px以上');
+  for (const sel of ['.fab', '.btn', '.back', '.icon-btn', '.ev-mark', '#feed-next', '#chips button']) assert.ok(/height:\s*44px/.test(rule(sel)), sel + ' は44px以上');
   assert.ok(/min-height:\s*44px/.test(rule('.chip')));
   assert.ok(/font-size:\s*16px/.test(rule('#search-input')), 'iOSで勝手に拡大されない大きさ');
   assert.ok(/--safe-bottom:\s*env\(safe-area-inset-bottom/.test(css));

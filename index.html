@@ -48,7 +48,8 @@
         :root {
             --safe-top: env(safe-area-inset-top, 0px);
             --safe-bottom: env(safe-area-inset-bottom, 0px);
-            --panel-w: 420px;
+            --panel-w: 440px;
+            --split-h: 295px;
             --space: #eef1f4;
             --sea: #cfdce6;                          /* 地図の海と同じ色 */
             --surface: #ffffff;
@@ -174,26 +175,24 @@
         .rise { margin-left: auto; color: var(--warn); font-size: 11px; font-weight: 700; white-space: nowrap; }
         .ev-title { font-size: 13px; font-weight: 700; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
-        /* ---- 下のシート(街カード ⇄ 一覧) ---- */
+        /* ---- 地球儀を大きく見るときの下の街カード(スマホだけ) ---- */
         #sheet {
-            position: fixed; z-index: 20; left: 0; right: 0; bottom: 0;
+            position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; height: var(--peek, 204px);
             background: var(--surface); border-radius: 20px 20px 0 0; box-shadow: var(--shadow);
-            transform: translateY(calc(100% - var(--peek, 204px)));
-            transition: transform .36s var(--ease);
-            will-change: transform;
+            transform: translateY(105%); visibility: hidden;
+            transition: transform .34s var(--ease), visibility 0s linear .34s;
         }
+        body[data-view="globe"] #sheet { transform: none; visibility: visible; transition: transform .34s var(--ease); }
         #sheet.dragging { transition: none; }
         #credit {
-            position: absolute; right: 8px; bottom: calc(100% + 4px); font-size: 10px; line-height: 14px; color: var(--ink-3);
-            text-shadow: 0 0 3px var(--space), 0 0 3px var(--space), 0 0 3px var(--space); white-space: nowrap;
+            position: fixed; z-index: 5; right: 8px; bottom: 208px; font-size: 10px; line-height: 14px; color: var(--ink-2);
+            padding: 0 7px; border-radius: 99px; background: var(--glass); white-space: nowrap;
         }
         #credit a { text-decoration: none; }
-        #credit { padding: 0 7px; border-radius: 99px; background: var(--glass); }
-        #sheet[data-state="full"] #credit { visibility: hidden; }
         #grab { height: 18px; display: grid; place-items: center; touch-action: none; cursor: grab; }
-        #grab::before { content: ""; width: 36px; height: 5px; border-radius: 3px; background: var(--ink-3); opacity: .38; }
+        #grab::before, #feed-grab::before { content: ""; width: 36px; height: 5px; border-radius: 3px; background: var(--ink-3); opacity: .38; }
 
-        #card { position: absolute; left: 0; right: 0; top: 18px; padding: 0 16px calc(12px + var(--safe-bottom)); touch-action: none; transition: opacity .15s, visibility .15s; }
+        #card { position: absolute; left: 0; right: 0; top: 18px; padding: 0 16px calc(12px + var(--safe-bottom)); touch-action: none; }
         #card-body { height: 112px; overflow: hidden; transition: transform .2s var(--ease), opacity .09s; }
         #card-body.out { opacity: 0; }      /* 次の街へ向かう途中で、中身を入れ替える(消える90ms + 出る90ms) */
         #card-body.swap { animation: swap .09s ease-out; }
@@ -213,7 +212,7 @@
         .genre { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); font-weight: 700; }
         .genre::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--g, #888); }
         .pr { font-size: 10px; font-weight: 700; color: var(--warn); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; line-height: 14px; }
-        .c-title, .d-title, .ev-title { word-break: auto-phrase; text-wrap: pretty; }
+        #card .c-title, .d-title, .ev-title { word-break: auto-phrase; text-wrap: pretty; }
         .c-title { font-size: 16px; font-weight: 700; line-height: 1.45; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
         .thumb { width: 66px; height: 66px; border-radius: 12px; object-fit: cover; flex-shrink: 0; }
         .thumb, .d-img { opacity: 0; transition: opacity .18s; }   /* 読めた画像だけをふわっと出す(灰色の空箱は見せない) */
@@ -245,37 +244,102 @@
         .skel { border-radius: 6px; background: var(--surface-2); animation: skel 1.1s ease-in-out infinite alternate; height: 16px; margin-top: 10px; }
         @keyframes skel { to { opacity: .45; } }
 
-        #browse { display: flex; flex-direction: column; height: calc(var(--vis, 100%) - 18px); opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s linear .2s; }
-        #sheet.open #card { opacity: 0; visibility: hidden; }
-        #sheet.open #browse { opacity: 1; visibility: visible; transition: opacity .2s; }
-        #browse-head { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; min-height: 44px; touch-action: none; }
-        #browse-title { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        #browse-title small { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-left: 8px; }
+        /* ---- ニュースの一覧: 上3分の1に地球儀(split) → 上へ送ると全画面(feed) ---- */
+        #feed {
+            position: fixed; z-index: 20; inset: 0; overflow-y: auto; overflow-x: hidden; pointer-events: none;
+            overscroll-behavior: none; -webkit-overflow-scrolling: touch; scroll-snap-type: y proximity; scrollbar-width: none;
+            transition: transform .34s var(--ease), visibility 0s;
+        }
+        #feed::-webkit-scrollbar { display: none; }
+        body[data-view="globe"] #feed { transform: translateY(100%); visibility: hidden; transition: transform .34s var(--ease), visibility 0s linear .34s; }
+        #feed-space { height: var(--split-h); position: relative; scroll-snap-align: start; }
+        #expand-btn { position: absolute; right: 12px; bottom: 24px; pointer-events: auto; }
+        #feed-sheet {
+            position: relative; min-height: calc(100% - var(--safe-top)); pointer-events: auto; background: var(--surface);
+            border-radius: 20px 20px 0 0; box-shadow: var(--shadow); scroll-snap-align: start; scroll-margin-top: var(--safe-top);
+            padding-bottom: calc(20px + var(--safe-bottom));
+        }
+        #feed-sheet.pulling { transition: none; }
+        #feed-sheet.settle { transition: transform .22s var(--ease); }
+        #safe-cover { position: fixed; z-index: 21; top: 0; left: 0; right: 0; height: var(--safe-top); background: var(--surface); visibility: hidden; }
+        body[data-view="feed"] #safe-cover { visibility: visible; }
+        body[data-view="feed"] #feed-sheet { border-radius: 0; }
+        body[data-view="feed"] :is(#reticle, #scan) { visibility: hidden; }
+        #feed-head { position: sticky; top: var(--safe-top); z-index: 3; background: var(--surface); border-radius: inherit; border-bottom: 1px solid var(--line); }
+        #feed-grab { height: 10px; display: grid; place-items: end center; }
+        body[data-view="feed"] #feed-grab::before { opacity: 0; }
+        #feed-top { display: flex; align-items: center; gap: 4px; padding: 0 10px 0 16px; min-height: 48px; }
+        #feed-back { margin-left: -12px; }
+        #feed-title { flex: 1; min-width: 0; line-height: 1.25; }
+        #feed-title h2 { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #feed-title p { font-size: 12px; font-weight: 500; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #feed-title p b { color: var(--ink); }
+        #globe-btn { display: none; }
+        body[data-view="feed"] #globe-btn { display: grid; }
+        body.nomap #globe-btn, body.nomap #expand-btn { display: none; }
+        #feed-next { height: 44px; display: inline-flex; align-items: center; flex-shrink: 0; }
+        #feed-next span { display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px 0 14px; border-radius: 99px; background: var(--primary); color: var(--primary-ink); font-size: 13px; font-weight: 700; white-space: nowrap; }
+        #feed-next svg.ic { width: 16px; height: 16px; stroke-width: 2.25; }
+        #feed-next:disabled, #feed-prev:disabled { opacity: .35; }
+        #chips-row { display: flex; align-items: center; height: 46px; }
+        #chips { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 16px; overscroll-behavior-x: contain; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+        #chips::-webkit-scrollbar { display: none; }
+        #chips button { flex: 0 0 auto; height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+        #chips button span { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 13px; border-radius: 99px; background: var(--surface-2); color: var(--ink-2); font-size: 13px; font-weight: 700; white-space: nowrap; }
+        #chips button i { width: 8px; height: 8px; border-radius: 50%; background: var(--g); }
+        #chips button[aria-pressed="true"] span { background: var(--primary); color: var(--primary-ink); }
+        #chips-pin { display: flex; flex-shrink: 0; padding-right: 4px; }
+        #chips-pin svg.ic { width: 20px; height: 20px; }
+        #feed-search { display: none; }
+        body[data-view="feed"] #feed-search { display: grid; }
+        #saved-btn[aria-pressed="true"] { color: var(--warn); }
+        #saved-btn[aria-pressed="true"] svg.ic { fill: currentColor; }
+        #feed.saved #chips-row, #feed.saved #feed-events, #feed.saved #feed-next, #feed.saved #feed-prev { display: none; }
+
+        #feed-events { padding: 12px 0 2px; }
+        #feed-events h3 { display: flex; align-items: center; gap: 6px; padding: 0 16px 6px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+        #feed-events h3::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; }
+        #feed-events-list { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 0 16px 8px; scroll-snap-type: x mandatory; scroll-padding: 0 16px; }
+        #feed-events-list::-webkit-scrollbar { display: none; }
+        #feed-events .ev-chip { background: var(--surface-2); box-shadow: none; width: min(72vw, 290px); }
+        #feed-events .ev-chip:only-child { width: 100%; }
+
         .icon-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; }
         .icon-btn span { width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; }
         .icon-btn svg.ic { width: 18px; height: 18px; }
-        #tabs { display: flex; margin: 2px 16px 0; padding: 3px; border-radius: 12px; background: var(--surface-2); flex-shrink: 0; }
-        #tabs button { flex: 1; height: 44px; margin: -3px 0; text-align: center; font-size: 13px; font-weight: 700; color: var(--ink-3); white-space: nowrap; position: relative; z-index: 0; }
-        #tabs button::before { content: ""; position: absolute; inset: 3px 0; border-radius: 9px; z-index: -1; }
-        #tabs button[aria-selected="true"] { color: var(--ink); }
-        #tabs button[aria-selected="true"]::before { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
-        html[data-theme="dark"] #tabs button[aria-selected="true"]::before { background: #33404f; }
-        #tabs small { font-size: 11px; margin-left: 4px; font-weight: 500; color: var(--ink-3); }
-        #list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; margin-top: 8px; padding: 0 0 calc(20px + var(--safe-bottom)); }
 
-        .row { display: flex; gap: 12px; align-items: flex-start; width: 100%; min-height: 72px; padding: 12px 16px; position: relative; }
-        .row + .row::after { content: ""; position: absolute; top: 0; left: 30px; right: 16px; height: 1px; background: var(--line); }
-        .row:hover { background: var(--surface-2); }
-        .bar { width: 3px; align-self: stretch; border-radius: 2px; background: var(--g, #888); flex-shrink: 0; margin-right: -1px; }
-        .row .c-title { font-size: 15px; -webkit-line-clamp: 3; }
-        .row .meta b { font-weight: 700; }
+        /* 記事の行: 見出し → 要約1行 → 場所・時刻。ジャンルは色の点だけで示す(読み上げ用の名前は隠して持つ) */
+        .lead, .row { display: block; width: 100%; position: relative; color: inherit; text-decoration: none; }
+        .lead { padding: 10px 16px; }
+        .lead-img { display: block; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: var(--surface-2); margin-bottom: 8px; }
+        .lead-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
+        .row { display: flex; gap: 14px; align-items: flex-start; padding: 8px 16px; min-height: 64px; }
+        .row::after, .lead::after { content: ""; position: absolute; bottom: 0; left: 16px; right: 16px; height: 1px; background: var(--line); }
+        .row:active, .lead:active { background: var(--surface-2); }
+        @media (hover: hover) { .row:hover, .lead:hover { background: var(--surface-2); } }
+        .h-title, .h-sum, .h-meta { display: block; }
+        .h-title { font-size: 16px; font-weight: 700; line-height: 1.38; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-break: strict; }
+        .lead .h-title { font-size: 19px; line-height: 1.38; word-break: auto-phrase; text-wrap: pretty; }
+        .h-sum { margin-top: 1px; font-size: 13px; line-height: 1.45; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .h-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; font-weight: 500; line-height: 17px; color: var(--ink-3); white-space: nowrap; min-width: 0; }
+        .h-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--g, #888); flex-shrink: 0; }
+        .h-place { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        .h-time { flex-shrink: 0; }
+        .h-time::before { content: "・"; }
+        .h-place:empty + .h-time::before { content: none; }
+        .row .thumb { width: 76px; height: 76px; margin-top: 3px; }
+        .sec-h { padding: 12px 16px 0; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+        .near-note { display: flex; align-items: center; gap: 8px; width: calc(100% - 32px); margin: 12px 16px 0; min-height: 48px; padding: 8px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; }
+        .near-note b { font-size: 15px; }
+        .near-note .c-dist { margin-left: auto; font-size: 12px; font-weight: 700; white-space: nowrap; }
         .more { display: flex; margin: 12px 16px 0; width: calc(100% - 32px); }
         .empty { text-align: center; padding: 36px 28px; color: var(--ink-3); font-size: 14px; line-height: 1.8; }
         .empty b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
         .empty .btn { margin-top: 14px; padding: 0 20px; }
         .foot { padding: 20px 16px 4px; font-size: 11px; color: var(--ink-3); line-height: 2; }
         .foot a { margin-right: 12px; }
-        .note { margin: 0 16px 8px; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: 12px; font-weight: 700; color: var(--warn); }
+        .note { margin: 10px 16px 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: 12px; font-weight: 700; color: var(--warn); }
+        #list.out, #feed-title.out { opacity: .25; transition: opacity .09s; }
 
         #zoom { position: fixed; z-index: 8; right: 16px; bottom: 36px; display: none; flex-direction: column; gap: 8px; }
 
@@ -288,6 +352,11 @@
         .panel-bar h2 { font-size: 17px; font-weight: 700; padding-left: 8px; }
         .back { display: inline-flex; align-items: center; gap: 2px; height: 44px; padding: 0 14px 0 6px; border-radius: 99px; font-size: 15px; font-weight: 700; }
         .panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+        #detail-pager { display: flex; align-items: center; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+        #detail-pager button:disabled { opacity: .28; cursor: default; }
+        #detail-pos { min-width: 56px; text-align: center; }
+        #detail-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: pan-y; }
+        #detail-stage > .panel-scroll { position: absolute; inset: 0; background: var(--surface); touch-action: pan-y; }
 
         #detail-content { padding: 0 0 24px; }
         .d-img { display: block; width: calc(100% - 32px); margin: 0 16px 16px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px; }
@@ -299,7 +368,7 @@
         .d-summary p strong { color: var(--ink); font-weight: 700; }
         .d-small { font-size: 11px; color: var(--ink-3); line-height: 1.7; margin-top: 10px; overflow-wrap: anywhere; }
         .d-small a { display: inline-block; padding: 4px 0; }
-        .share { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; margin-top: 12px; }
+        .share { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; margin-top: 20px; }
         .share .btn { font-size: 13px; }
         .d-h { font-size: 13px; font-weight: 700; padding: 0 20px; margin: 28px 0 4px; }
         .d-count { font-size: 18px; font-weight: 700; margin-top: 4px; }
@@ -352,10 +421,10 @@
 
         /* ---- 背の低い画面(横向きなど) ---- */
         @media (max-height: 500px) { #events { display: none; } }
+        @media (max-width: 360px) { .row .thumb { width: 68px; height: 68px; } #feed-top { padding-left: 12px; } #chips { padding: 0 10px; } }
         @media (max-width: 360px) { #next-name { display: none; } #next-btn { padding-left: 12px; } }
         @media (min-width: 640px) and (max-width: 899px) and (max-height: 500px) {
             :root { --panel-w: 340px; }
-            #sheet { padding-top: 52px; overflow-y: auto; }
         }
 
         /* ---- PC: 左のパネル + 右の地球儀 ---- */
@@ -366,19 +435,12 @@
             #tools { margin-left: auto; }
             #events { left: var(--panel-w); top: 72px; }
             .ev-chip, .ev-chip:only-child { width: 300px; }
-            #sheet { top: 0; right: auto; width: var(--panel-w); transform: none !important; border-radius: 0; box-shadow: 1px 0 0 var(--line), 6px 0 24px rgba(17,28,45,.08); will-change: auto; display: flex; flex-direction: column; padding-top: 76px; transition: none; }
-            #grab { display: none; }
-            #card, #sheet.open #card { position: static; flex-shrink: 0; opacity: 1; visibility: visible; padding: 0 16px 20px; border-bottom: 1px solid var(--line); }
-            #card-body { height: 126px; }
-            .c-head { margin-top: 0; padding-top: 0; height: 38px; }
-            .c-story { margin-top: 8px; }
-            #card-nav { margin-top: 14px; }
-            #tabs { position: sticky; top: 0; z-index: 2; }
-            #card-nav { grid-template-columns: 48px 1fr; }
-            #list-btn { display: none; }
-            #browse, #sheet.open #browse { opacity: 1; visibility: visible; flex: 1; min-height: 0; height: auto; padding-top: 16px; }
-            #browse-head { display: none; }
-            #credit { position: fixed; bottom: 6px; right: 12px; }
+            body::before { content: ""; position: fixed; z-index: 19; left: 0; top: 0; bottom: 0; width: var(--panel-w); background: var(--surface); box-shadow: 1px 0 0 var(--line), 6px 0 24px rgba(17,28,45,.08); }
+            #sheet, #feed-space, #feed-grab, #safe-cover, #globe-btn, body[data-view] #globe-btn, #feed-events, #feed-search, body[data-view] #feed-search { display: none; }
+            #feed { right: auto; top: 76px; width: var(--panel-w); pointer-events: auto; scroll-snap-type: none; transform: none; }
+            #feed-sheet { min-height: 100%; box-shadow: none; border-radius: 0; }
+            #feed-head { top: 0; }
+            #credit { bottom: 6px !important; right: 12px; }
             #zoom { display: flex; }
             .panel { top: 0; right: auto; width: var(--panel-w); border-radius: 0; transform: translateX(-102%); }
             #filter { left: 50%; top: 50%; bottom: auto; width: 560px; max-height: 82vh; border-radius: 20px; transform: translate(-50%, -46%); opacity: 0; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
@@ -387,11 +449,9 @@
             #toast { left: calc(50% + var(--panel-w) / 2); bottom: 32px; }
         }
         @media (min-width: 640px) and (max-height: 500px) {
-            /* ロゴの帯は固定して、その下だけを流す(流した中身がロゴに重ならないように) */
-            #logo { left: 0; top: 0; width: var(--panel-w); height: 56px; padding-left: 16px; border-radius: 0; background: var(--surface); }
-            #sheet { top: 56px; padding-top: 0; overflow-y: auto; }
-            #card-body { height: 118px; }
-            #browse, #sheet.open #browse { flex: none; height: 100%; }
+            #logo { left: 0; top: 0; width: var(--panel-w); height: 56px; padding-left: 16px; border-radius: 0; }
+            #feed { top: 56px; }
+            .lead-img { aspect-ratio: 5 / 2; }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
@@ -427,8 +487,39 @@
         <div id="events-list"></div>
     </div>
 
+    <div id="credit"><a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></div>
+
+    <div id="feed">
+        <div id="feed-space">
+            <button type="button" id="expand-btn" class="fab glass" data-act="globe-large" aria-label="地球儀を広げる">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>
+            </button>
+        </div>
+        <section id="feed-sheet" aria-label="ニュース一覧">
+            <div id="feed-head">
+                <div id="feed-grab" aria-hidden="true"></div>
+                <div id="feed-top">
+                    <button type="button" class="icon-btn" id="feed-back" data-act="saved" aria-label="ニュースに戻る" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button>
+                    <div id="feed-title" aria-live="polite"><h2>ニュース</h2></div>
+                    <button type="button" class="icon-btn" id="globe-btn" data-act="globe" aria-label="地球儀に戻る"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.4 5.2 3.4 8.5s-1 6.1-3.4 8.5c-2.4-2.4-3.4-5.2-3.4-8.5s1-6.1 3.4-8.5Z"/></svg></span></button>
+                    <button type="button" class="icon-btn" id="feed-prev" data-act="prev" aria-label="前の街" disabled><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></span></button>
+                    <button type="button" id="feed-next" data-act="next" disabled><span>次の街<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></span></button>
+                </div>
+                <div id="chips-row">
+                    <div id="chips" role="group" aria-label="ジャンルで絞る"></div>
+                    <div id="chips-pin">
+                        <button type="button" class="icon-btn" id="feed-search" data-act="search" aria-label="検索"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/></svg></button>
+                        <button type="button" class="icon-btn" id="saved-btn" data-act="saved" aria-label="保存したニュース" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z"/></svg></button>
+                    </div>
+                </div>
+            </div>
+            <div id="feed-events" hidden><h3>いま世界が見ている</h3><div id="feed-events-list"></div></div>
+            <div id="list"><div style="padding:16px"><div class="skel" style="aspect-ratio:16/9;height:auto;margin:0"></div><div class="skel" style="width:90%"></div><div class="skel" style="width:60%"></div></div></div>
+        </section>
+    </div>
+    <div id="safe-cover" aria-hidden="true"></div>
+
     <section id="sheet" aria-label="街のニュース">
-        <div id="credit"><a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></div>
         <div id="grab" aria-hidden="true"></div>
         <div id="card">
             <div id="card-body" aria-live="polite">
@@ -449,14 +540,6 @@
                 </button>
             </div>
         </div>
-        <div id="browse">
-            <div id="browse-head">
-                <h2 id="browse-title"></h2>
-                <button type="button" class="icon-btn" data-act="close-sheet" aria-label="一覧をとじる"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9.5 6 6 6-6"/></svg></span></button>
-            </div>
-            <div id="tabs" role="tablist" aria-label="一覧の切り替え"></div>
-            <div id="list"></div>
-        </div>
     </section>
 
     <div id="zoom">
@@ -469,8 +552,13 @@
     <div id="detail" class="panel" role="dialog" aria-modal="true" aria-label="ニュースの詳細" aria-hidden="true">
         <div class="panel-bar">
             <button type="button" class="back" data-act="back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>戻る</button>
+            <div id="detail-pager" hidden>
+                <button type="button" class="icon-btn" id="detail-prev" data-act="detail-prev" aria-label="前のニュース"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></span></button>
+                <span id="detail-pos"></span>
+                <button type="button" class="icon-btn" id="detail-next" data-act="detail-next" aria-label="次のニュース"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></span></button>
+            </div>
         </div>
-        <div id="detail-content" class="panel-scroll"></div>
+        <div id="detail-stage"><div id="detail-content" class="panel-scroll"></div></div>
         <div id="detail-foot"></div>
     </div>
 
@@ -504,6 +592,7 @@
             <button type="button" data-act="theme" data-v="light">ライト</button>
             <button type="button" data-act="theme" data-v="dark">ダーク</button>
         </div>
+        <button type="button" class="menu-item" style="width:100%" data-act="saved-open"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z"/></svg>保存したニュース</button>
         <a id="support-link" class="menu-item" href="#" target="_blank" rel="noopener noreferrer" hidden>応援する</a>
         <a class="menu-item" href="info.html#terms" target="_blank" rel="noopener noreferrer">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>利用規約・プライバシー
@@ -673,13 +762,48 @@
         // ------------------------------------------------------------------
         // 記事 → 街
         // ------------------------------------------------------------------
+        // 見出しの末尾に付いた媒体名を落とす(pipeline 側の jatext.clean_headline と同じ考え方)。
+        // 意味のある括弧(「（公式）」「（79歳）」など)は、媒体名と分かるものでなければ残す
+        const outletKey = s => String(s || '').toLowerCase().replace(/^the\s+/, '').replace(/\.(com|net|org|co\.[a-z]{2}|co|il|in|uk|au)$/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+        function isOutlet(tail, source) {
+            const t = String(tail || '').trim();
+            if (/^(媒体|出典|情報源)\s*[:：]/.test(t)) return true;
+            if (/^(オンライン|ニュース|速報|公式サイト)$/.test(t)) return true;
+            if (/^[\w-]+(\.[\w-]+)+$/.test(t) && /[a-z]/i.test(t)) return true;
+            const a = outletKey(t), b = outletKey(source);
+            if (!a || !b) return false;
+            return a === b || (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a)));
+        }
+        function cleanHeadline(title, source) {
+            const original = String(title || '').trim();
+            let t = original.replace(/^(見てください|ご覧ください|注目|WATCH|Watch)\s*[:：]\s*/, '');
+            for (let i = 0; i < 3; i++) {
+                const before = t;
+                let m = /^(.*?)\s*[（(]([^（）()]*(?:[（(][^（）()]*[）)])?[^（）()]*)[）)]$/.exec(t);
+                if (m && isOutlet(m[2], source)) t = m[1];
+                // 縦線で区切った末尾は媒体名・欄の名前
+                m = /^(.{8,}?)\s*[|｜]\s*([^|｜]{1,30})$/.exec(t);
+                if (m) t = m[1];
+                m = /^(.{8,}?)(?:\s+[-—–]\s+|\s*[—–―]\s*)([^-—–―]{1,30})$/.exec(t);
+                if (m && isOutlet(m[2], source)) t = m[1];
+                t = t.trim();
+                if (t === before) break;
+            }
+            return t.length >= 6 ? t : original;
+        }
         function placeInfo(it) {
             const raw = String((it.location && it.location.name) || '').trim();
             const head = raw.split(',')[0].trim();
             const hit = CITY_DICT.get(head.toLowerCase());
             const country = String(it.country || '');
             const countryOnly = !raw.includes(',') && COUNTRY_EN[head.toLowerCase()];
-            const ja = String(it.placeJa || '').trim() || (hit && hit.ja) || countryOnly || head || country || '場所不明';
+            // 「クライストチャーチ, ニュージーランド」のように国名まで入った地名は、国名を外して重ならないようにする
+            let given = String(it.placeJa || '').trim();
+            if (given && country && given !== country) {
+                const parts = given.split(/\s*[,、，]\s*/).filter(v => v && v !== country);
+                given = (parts[0] || '').replace(country + '・', '') || country;
+            }
+            const ja = given || (hit && hit.ja) || countryOnly || head || country || '場所不明';
             const tz = String(it.tz || '') || (hit && hit.tz) || COUNTRY_TZ[country] || '';
             return { ja, en: head, tz };
         }
@@ -745,7 +869,7 @@
             eventId: null,          // 照準が出来事を指している(街が無いとき、カードに出す)
             nearest: null,          // 街が無いときの「いちばん近い街」
             genres: new Set(), region: null, country: null,
-            sheet: 'peek', tab: 'city', limit: LIST_PAGE, loaded: false, failed: false
+            view: 'split', tab: 'news', limit: LIST_PAGE, loaded: false, failed: false
         };
         const cityIndex = key => state.cities.findIndex(c => c.key === key);
         const selectedCity = () => state.cities[cityIndex(state.cityKey)] || null;
@@ -991,7 +1115,10 @@
             const h = card && card.offsetHeight;
             return h ? h + 18 : 204;
         }
+        // 一覧を重ねているとき、上に残す地球儀の高さ
+        const splitHeight = () => Math.round(Math.min(330, Math.max(210, (window.innerHeight || 800) * 0.35)));
         function measureInsets() {
+            document.documentElement.style.setProperty('--split-h', (state.view === 'feed' && !map ? topHeight() : splitHeight()) + 'px');
             if (isDesktop()) {
                 const ev = $('events');
                 insets.top = ev.offsetHeight ? 60 : 0;   // 出来事の札は地球に少し重ねてよい
@@ -1001,10 +1128,17 @@
             const vh = window.innerHeight || 800;
             const ev = $('events'), top = $('top');
             const under = !ev.hidden && ev.offsetHeight ? ev.offsetTop + ev.offsetHeight - 8 : top.offsetTop + top.offsetHeight + 4;
-            const half = state.sheet === 'peek' ? peekHeight() : Math.round(vh * 0.56);
-            insets.top = state.sheet === 'peek' ? (under || 100) : (top.offsetTop + top.offsetHeight + 4 || 60);
-            insets.bottom = half;
+            if (state.view === 'globe') {
+                insets.top = under || 100;
+                insets.bottom = peekHeight();
+                document.documentElement.style.setProperty('--peek', peekHeight() + 'px');
+            } else {
+                insets.top = top.offsetTop + top.offsetHeight - 6 || 50;
+                insets.bottom = vh - splitHeight();
+            }
+            $('credit').style.bottom = (insets.bottom + 4) + 'px';
         }
+        const topHeight = () => ($('top').offsetTop + $('top').offsetHeight + 8) || 62;
         function mapSize() {
             const el = $('map');
             return { w: el.clientWidth || window.innerWidth || 390, h: el.clientHeight || window.innerHeight || 844 };
@@ -1096,7 +1230,7 @@
             const a = visible * visible / (1.5 * h);
             return Math.max(120, a + Math.sqrt(a * a + visible * visible));
         }
-        const globeRadius = (w, h) => radiusToLook(isDesktop() ? Math.min(h * 0.45, w * 0.48) : Math.min(w, h * 0.48), h);
+        const globeRadius = (w, h) => radiusToLook(isDesktop() ? Math.min(h * 0.45, w * 0.48) : state.view === 'globe' ? Math.min(w, h * 0.48) : w * 0.66, h);
         // いちばん引いた大きさ。スマホは地球の直径が画面幅くらい、PCは地図の高さの約8割で止める
         // (MapLibre の地球儀は minZoom を赤道の値として扱い、緯度が変わっても見かけの大きさを保つ)
         const minGlobeZoom = (w, h) => zoomFor(radiusToLook(isDesktop() ? Math.min(h * 0.4, w * 0.46) : Math.min(w * 0.5, h * 0.4), h), 0);
@@ -1104,13 +1238,18 @@
             measureInsets();
             placeReticle();
             const { w, h } = mapSize();
+            const before = homeRadius;
             homeRadius = globeRadius(w, h);
             if (!map) return;
             if (map.setMinZoom) map.setMinZoom(minGlobeZoom(w, h));
             const padding = { top: insets.top, bottom: insets.bottom, left: 0, right: 0 };
             const city = selectedCity();
             if (animate && !reducedMotion()) {
-                map.easeTo({ padding, duration: 340, center: city ? [city.lng, city.lat] : map.getCenter() });
+                const center = city ? { lng: city.lng, lat: clampLat(city.lat) } : map.getCenter();
+                const move = { padding, duration: 340, center: [center.lng, center.lat] };
+                // 一覧と地球儀の大きさを切り替えたときは、その画面の基本の大きさに合わせる
+                if (Math.abs(Math.log(homeRadius / before)) > 0.05) move.zoom = zoomFor(homeRadius, center.lat);
+                map.easeTo(move);
             } else {
                 map.setPadding(padding);
             }
@@ -1122,8 +1261,11 @@
             if (tween) { cancelAnimationFrame(tween); tween = 0; }
             const mid = midFlight;
             midFlight = null;
-            $('card-body').classList.remove('out');
+            fadeCard(false);
             if (mid && drop !== true) mid();
+        }
+        function fadeCard(on) {
+            ['card-body', 'list', 'feed-title'].forEach(id => $(id).classList[on ? 'add' : 'remove']('out'));
         }
         // 街へ地球儀を回す。経度・緯度をまっすぐ(近い回り方向で)たどり、地球の大きさは保つ。
         // 寄って見ているときに遠くへ行く場合だけ、途中で少し引く
@@ -1163,7 +1305,7 @@
                 if (midFlight) {
                     const swapAt = duration * 0.4, ms = t * duration;
                     if (ms >= swapAt || t === 1) { const mid = midFlight; midFlight = null; mid(); }
-                    else if (ms >= swapAt - 90) $('card-body').classList.add('out');
+                    else if (ms >= swapAt - 90) fadeCard(true);
                 }
             };
             tween = requestAnimationFrame(step);
@@ -1318,7 +1460,6 @@
                 closeMenu();
                 const c = cityAtPoint(e.point, 22);
                 if (c) selectCity(c.key, { fly: true });
-                else if (state.sheet !== 'peek') setSheet('peek');
             });
             if (matches('(hover: hover)')) {
                 map.on('mousemove', e => {
@@ -1343,14 +1484,27 @@
         // ------------------------------------------------------------------
         // 街カード
         // ------------------------------------------------------------------
-        // 読み込み済みの画像は描き直しのたびに薄くならないよう、すぐ出す
-        function revealLoaded(root) {
-            root.querySelectorAll('img.thumb').forEach(img => { if (img.complete && img.naturalWidth) img.classList.add('in'); });
+        // 読み込めた画像・壊れた画像を覚えておく。描き直しで薄くならないように、また空の枠を作らないように
+        const loadedImages = new Set(), brokenImages = new Set();
+        function imgOk(img) { loadedImages.add(img.getAttribute('src')); img.classList.add('in'); }
+        function imgBad(img) {
+            brokenImages.add(img.getAttribute('src'));
+            const box = img.parentNode;
+            img.remove();
+            if (box && box.classList && box.classList.contains('lead-img')) setTimeout(renderFeed, 0);   // 別の記事を大きく出し直す
         }
-        const IMG_EVENTS = 'onload="this.classList.add(\'in\')" onerror="this.remove()"';
-        function thumbHtml(it, eager) {
+        const IMG_EVENTS = 'onload="imgOk(this)" onerror="imgBad(this)"';
+        function imageOf(it) {
             const src = it.imageUrl ? safeHttpUrl(it.imageUrl, '') : '';
-            return src ? `<img class="thumb" src="${escapeHtml(src)}" alt="" ${eager ? '' : 'loading="lazy" '}referrerpolicy="no-referrer" ${IMG_EVENTS}>` : '';
+            return src && !brokenImages.has(src) ? src : '';
+        }
+        function imgTag(src, cls, eager) {
+            const name = `${cls}${loadedImages.has(src) ? ' in' : ''}`;
+            return `<img class="${name}" src="${escapeHtml(src)}" alt="" ${eager ? '' : 'loading="lazy" '}referrerpolicy="no-referrer" ${IMG_EVENTS}>`;
+        }
+        function thumbHtml(it, eager) {
+            const src = imageOf(it);
+            return src ? imgTag(src, 'thumb', eager) : '';
         }
         function genreHtml(it) {
             if (it.isSponsored) return '<span class="pr">PR</span>';
@@ -1406,8 +1560,11 @@
             let html;
             if (state.failed) {
                 html = '<div class="c-empty"><p>ニュースを読み込めませんでした。<br>通信の状態を確認して、もう一度お試しください。</p><button type="button" class="btn primary" style="margin-top:10px;padding:0 20px" data-act="reload">再読み込み</button></div>';
-            } else if (!state.loaded || intro) {
+            } else if (!state.loaded) {
                 return;      // 読み込み中の表示のまま(下のボタンも押せないまま)
+            } else if (intro) {
+                renderFeed();      // 一覧は地図の準備を待たずに読めるようにする
+                return;
             } else if (city) {
                 const it = city.top;
                 html = `<button type="button" class="c-head" data-act="open">
@@ -1443,7 +1600,6 @@
             if (body._html !== html) {
                 body._html = html;
                 body.innerHTML = html;
-                revealLoaded(body);
                 if (changed) { body.classList.remove('swap'); void body.offsetWidth; body.classList.add('swap'); }
             }
             const next = nextCity();
@@ -1458,7 +1614,7 @@
             markSelected();
             updateCityLabels();
             if (!map || !map.isMoving()) settleReticle();
-            if (state.sheet !== 'peek' || isDesktop()) { if (changed && state.tab === 'city') $('list').scrollTop = 0; renderBrowse(); }
+            renderFeed();
         }
 
         function selectCity(key, opts) {
@@ -1468,6 +1624,9 @@
             state.cityKey = key;
             state.eventId = null;
             userMoved = false;
+            state.tab = 'news';
+            // 全画面の一覧では地図が隠れているので、すぐ切り替えて一覧の先頭へ
+            if (state.view === 'feed') { opts = Object.assign({}, opts, { instant: true }); toFeedTop(); }
             if (opts.fly === false || !map) { showCity(); return; }
             // 地図は先に動き出し、カードは行き先が見えてきたところで入れ替える
             flyToCity(city, Object.assign({}, opts, { onMid: showCity }));
@@ -1482,65 +1641,163 @@
         }
 
         // ------------------------------------------------------------------
-        // 一覧(この街 / 新着 / 出来事 / 保存)
+        // 一覧: この街のニュース → ほかの街の新着。大きい1本(画像あり) → 小さい行
         // ------------------------------------------------------------------
+        const orders = { feed: [], search: [] };       // 詳細で左右に送る順番(開いた一覧と同じ並び)
+        const genreColor = it => it.isSponsored ? SPONSOR_COLOR : (GENRE_COLOR.get(it.category) || '#8a94a0');
+        function firstSentence(text) {
+            const s = String(text || '').trim();
+            let depth = 0;
+            for (let i = 0; i < s.length; i++) {
+                const c = s[i];
+                if ('「『（('.includes(c)) depth++;
+                else if ('」』）)'.includes(c)) depth = Math.max(0, depth - 1);
+                else if ('。！？'.includes(c) && !depth) return s.slice(0, i + 1);
+            }
+            return s;
+        }
+        // 見出しの言い直しでしかない1文は出さない(2文字の並びがほとんど重なる)
+        function repeatsTitle(sentence, title) {
+            const grams = s => { const t = String(s || '').replace(/[^\p{L}\p{N}]/gu, ''); const g = new Set(); for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2)); return g; };
+            const a = grams(sentence), b = grams(title);
+            if (!a.size) return true;
+            let n = 0;
+            a.forEach(x => { if (b.has(x)) n++; });
+            return n / a.size > 0.7;
+        }
+        function summaryLine(it) {
+            if (it.aiSummaryIsHeadlineOnly !== false) return '';
+            const s = firstSentence(it.aiSummary);
+            return s && !repeatsTitle(s, it.title) ? s : '';
+        }
+        function metaHtml(it) {
+            const p = placeText(it);
+            const genre = it.isSponsored ? '<span class="pr">PR</span>' : `<i class="h-dot" style="--g:${genreColor(it)}" aria-hidden="true"></i><span class="sr-only">${escapeHtml(it.category)}</span>`;
+            return `<span class="h-meta">${genre}<span class="h-place">${escapeHtml(p)}</span><span class="h-time">${escapeHtml(relTime(it.publishedAt || it.firstSeenAt))}</span></span>`;
+        }
+        function textHtml(it) {
+            const sum = summaryLine(it);
+            return `<span class="h-title">${escapeHtml(it.title)}</span>${sum ? `<span class="h-sum">${escapeHtml(sum)}</span>` : ''}${metaHtml(it)}`;
+        }
         function rowHtml(it) {
-            return `<button type="button" class="row" data-act="item" data-key="${itemKey(it)}">
-                <span class="bar" style="--g:${it.isSponsored ? SPONSOR_COLOR : (GENRE_COLOR.get(it.category) || '#8a94a0')}"></span>
-                <span class="c-text">
-                    <span class="meta"><b>${escapeHtml(placeText(it))}</b><span>${escapeHtml(relTime(it.publishedAt || it.firstSeenAt))}</span>${genreHtml(it)}</span>
-                    <span class="c-title">${escapeHtml(it.title)}</span>
-                </span>${thumbHtml(it)}</button>`;
+            return `<button type="button" class="row" data-act="item" data-key="${itemKey(it)}"><span class="c-text">${textHtml(it)}</span>${thumbHtml(it)}</button>`;
+        }
+        function leadCardHtml(it) {
+            return `<button type="button" class="lead" data-act="item" data-key="${itemKey(it)}"><span class="lead-img">${imgTag(imageOf(it), 'thumb', true)}</span>${textHtml(it)}</button>`;
         }
         function eventRowHtml(ev) {
             return `<button type="button" class="row" data-act="event" data-id="${escapeHtml(ev.id)}">
-                <span class="bar" style="--g:${ev.tier === 'notable' ? '#d97706' : '#d03a40'}"></span>
                 <span class="c-text">
                     <span class="meta"><span class="tier ${ev.tier}">${TIERS[ev.tier].label}</span><span><b>${ev.countriesCount}カ国</b>・${ev.sourcesCount}媒体が報道</span>${ev.rising ? '<span class="rise">▲急上昇</span>' : ''}</span>
-                    <span class="c-title">${escapeHtml(ev.title)}</span>
+                    <span class="h-title">${escapeHtml(ev.title)}</span>
                     <span class="meta">${escapeHtml(eventPlace(ev))}</span>
                 </span></button>`;
         }
-        function tabData(tab) {
-            if (tab === 'new') return filteredItems().sort((a, b) => timeOf(b) - timeOf(a));
-            if (tab === 'events') return state.events;
-            if (tab === 'saved') return savedList();
-            const c = selectedCity();
-            return c ? c.items : [];
+        // 大きく出す1本: 画像がある中で、おすすめ度が高く新しいもの
+        function bestWithImage(list) {
+            const value = it => Number(it.score || 3) + 2 * Math.exp(-Math.max(0, Date.now() - timeOf(it)) / 86400000);
+            return list.filter(imageOf).sort((a, b) => value(b) - value(a))[0] || null;
         }
-        function renderBrowse() {
-            if (!state.loaded || intro) { $('list').innerHTML = ''; return; }   // 読み込み中に「ニュースがありません」と出さない
+        function feedParts() {
+            if (state.tab === 'saved') {
+                const list = savedList().map(it => Object.assign(it, { title: cleanHeadline(it.title, it.sourceName) }));
+                const lead = list.length && imageOf(list[0]) ? list[0] : null;
+                const rest = lead ? list.slice(1) : list;
+                return { saved: true, city: [], lead, others: rest, total: rest.length, count: list.length };
+            }
             const city = selectedCity();
-            const clock = city && localClock(city.tz);
-            $('browse-title').innerHTML = city
-                ? `${escapeHtml(city.ja)}<small>${escapeHtml(city.country === city.ja ? '' : city.country)}${clock ? ` 現地 ${clock.text}` : ''}</small>` : 'ニュース一覧';
-            const tabs = [['city', 'この街', tabData('city').length], ['new', '新着', tabData('new').length], ['events', '出来事', state.events.length], ['saved', '保存', savedList().length]];
-            $('tabs').innerHTML = tabs.map(([k, label, n]) => `<button type="button" role="tab" data-act="tab" data-v="${k}" aria-selected="${state.tab === k}">${label}<small>${n}</small></button>`).join('');
-            const data = tabData(state.tab);
+            let here = city ? city.items.slice() : [];
+            const keys = new Set(here.map(itemKey));
+            let others = filteredItems().filter(it => !keys.has(itemKey(it))).sort((a, b) => timeOf(b) - timeOf(a));
+            let lead = bestWithImage(here), leadHere = !!lead;
+            if (lead) here = here.filter(it => it !== lead);
+            else {
+                lead = bestWithImage(others.slice(0, 24)) || bestWithImage(others);
+                if (lead) others = others.filter(it => it !== lead);
+            }
+            return { saved: false, cityInfo: city, city: here, lead, leadHere, others, total: others.length };
+        }
+        function nearNoteHtml(city) {
+            let dist = '';
+            if (map) {
+                const from = map.getCenter(), deg = bearingDeg(from, city);
+                const km = Math.max(10, Math.round(distanceDeg(from, city) * 111.2 / 10) * 10);
+                dist = `<span class="c-dist"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${Math.round(deg)}deg)"><path d="M12 19V5M6 11l6-6 6 6"/></svg>${DIRECTIONS[Math.round(deg / 45) % 8]} ${km.toLocaleString('en-US')}km</span>`;
+            }
+            return `<button type="button" class="near-note" data-act="city" data-v="${escapeHtml(city.key)}"><span>いちばん近い街</span><b>${escapeHtml(city.ja)}</b>${dist}</button>`;
+        }
+        function renderFeedHead() {
+            const saved = state.tab === 'saved', city = selectedCity(), ev = focusedEvent();
+            let title = 'ニュース', sub = '';
+            if (saved) { title = '保存したニュース'; sub = `${savedList().length}件`; }
+            else if (city) {
+                const c = localClock(city.tz);
+                title = city.ja;
+                sub = [city.country === city.ja ? '' : escapeHtml(city.country), c ? `現地 <b>${c.text}</b>` : ''].filter(Boolean).join('・');
+            } else if (ev) { title = eventPlace(ev); sub = 'いま世界が見ている'; }
+            else if (state.cities.length) { title = '世界の新着'; sub = '照準の先にニュースがありません'; }
+            const html = `<h2>${escapeHtml(title)}</h2>${sub ? `<p>${sub}</p>` : ''}`;
+            const el = $('feed-title');
+            if (el._html !== html) { el._html = html; el.innerHTML = html; }
+            $('feed-back').hidden = !saved;
+            $('feed').classList[saved ? 'add' : 'remove']('saved');
+            $('saved-btn').setAttribute('aria-pressed', String(saved));
+            $('feed-prev').disabled = $('feed-next').disabled = !state.cities.length;
+        }
+        // ジャンルの早押し: すべて・ほっこり・動物・珍ニュース、続けて記事があるもの
+        const QUICK_GENRES = ['ほっこり', '動物', '珍ニュース'];
+        function renderChips() {
+            const present = new Set(state.items.filter(it => matchesFilter(it, { genre: true })).map(it => it.category));
+            const names = QUICK_GENRES.concat(GENRES.map(g => g[0]).filter(g => !QUICK_GENRES.includes(g) && (present.has(g) || state.genres.has(g))));
+            const chip = (v, label, pressed, color) => `<button type="button" data-act="quick" data-v="${escapeHtml(v)}" aria-pressed="${pressed}"><span>${color ? `<i style="--g:${color}"></i>` : ''}${escapeHtml(label)}</span></button>`;
+            const html = chip('', 'すべて', !state.genres.size) + names.map(g => chip(g, g, state.genres.has(g), GENRE_COLOR.get(g))).join('') +
+                `<button type="button" data-act="filter" aria-haspopup="dialog"><span>地域・国</span></button>`;
+            const el = $('chips');
+            if (el._html !== html) { const x = el.scrollLeft; el._html = html; el.innerHTML = html; el.scrollLeft = x; }
+        }
+        function renderFeed() {
+            if (!state.loaded) return;
+            const list = $('list');
+            fadeCard(false);
+            if (state.failed) {
+                list._html = null;
+                list.innerHTML = '<div class="empty"><b>ニュースを読み込めませんでした</b>通信の状態を確認して、もう一度お試しください。<br><button type="button" class="btn primary" data-act="reload">再読み込み</button></div>';
+                return;
+            }
+            renderFeedHead();
+            renderChips();
+            $('feed-events').hidden = !state.events.length;
+            const p = feedParts();
             const note = staleNote();
             let html = note ? `<p class="note" role="status">${note}</p>` : '';
-            if (!data.length) {
-                const msg = {
-                    city: '<b>照準の先にニュースがありません</b>地球儀を回すか、「次の街」で移動してください。',
-                    new: '<b>ニュースが見つかりません</b>条件を変えてみてください。',
-                    events: '<b>いまは大きな出来事はありません</b>4カ国以上のトップニュースに同じ話が出ると、ここに並びます。',
-                    saved: '<b>保存したニュースはまだありません</b>記事の下にある「保存」を押すと、ここに残ります。'
-                }[state.tab];
-                html += `<div class="empty">${msg}${state.tab !== 'events' && state.tab !== 'saved' && filterCount() ? '<br><button type="button" class="btn" data-act="clear">絞り込みを解除</button>' : ''}</div>`;
+            const shown = p.others.slice(0, state.limit);
+            let order = [];
+            const lead = () => { order.push(p.lead); return leadCardHtml(p.lead); };
+            const rows = items => { order.push(...items); return items.map(rowHtml).join(''); };
+            if (p.saved) {
+                if (p.lead) html += lead();
+                html += rows(shown);
+                if (!p.count) html += '<div class="empty"><b>保存したニュースはまだありません</b>記事の下にある「保存」を押すと、ここに残ります。</div>';
             } else {
-                const shown = data.slice(0, state.limit);
-                html += shown.map(state.tab === 'events' ? eventRowHtml : rowHtml).join('');
-                if (data.length > shown.length) html += `<button type="button" class="btn more" data-act="more">もっと見る(残り${data.length - shown.length}件)</button>`;
+                const city = p.cityInfo;
+                if (!city && !focusedEvent() && state.cities.length) html += nearNoteHtml(nearestCity());
+                if (city) {
+                    if (p.leadHere) html += lead();
+                    html += rows(p.city);
+                    if (shown.length || (p.lead && !p.leadHere)) html += '<h3 class="sec-h">ほかの街のニュース</h3>';
+                }
+                if (p.lead && !p.leadHere) html += lead();
+                html += rows(shown);
+                if (!order.length) {
+                    html += filterCount()
+                        ? '<div class="empty"><b>この条件に合うニュースはありません</b>条件を変えると、ほかのニュースが読めます。<br><button type="button" class="btn primary" data-act="clear">絞り込みを解除</button></div>'
+                        : '<div class="empty"><b>いま表示できるニュースがありません</b>しばらくしてから、もう一度開いてください。</div>';
+                }
             }
-            // その街のニュースが少ないときは、下が空かないように他の街の新着を続けて出す
-            if (state.tab === 'city' && data.length && data.length < 4) {
-                const here = new Set(data.map(itemKey));
-                const others = filteredItems().filter(it => !here.has(itemKey(it))).sort((a, b) => timeOf(b) - timeOf(a)).slice(0, 8);
-                if (others.length) html += `<h3 class="d-h">ほかの街の新着</h3>${others.map(rowHtml).join('')}`;
-            }
+            if (p.total > shown.length) html += `<button type="button" class="btn more" data-act="more">もっと見る(残り${p.total - shown.length}件)</button>`;
             html += `<div class="foot"><div>${escapeHtml(updatedLabel())}</div><a href="info.html#terms" target="_blank" rel="noopener noreferrer">利用規約・プライバシー</a><span>和訳・要約は自動作成 / 個人運営</span></div>`;
-            const list = $('list');
-            if (list._html !== html) { list._html = html; list.innerHTML = html; revealLoaded(list); }
+            orders.feed = order.map(itemKey);
+            if (list._html !== html) { list._html = html; list.innerHTML = html; }
         }
         function updatedLabel() {
             const t = relTime(state.generatedAt);
@@ -1552,110 +1809,120 @@
         }
 
         // ------------------------------------------------------------------
-        // シート(スマホ): peek(街カード) / half / full。指に付いてきて、離した勢いで一番近い段に吸い付く
+        // 画面の3段階(スマホ): globe(地球儀を大きく) / split(上に地球儀・下に一覧。最初の画面) / feed(一覧を全画面)
+        // split と feed は同じ一覧のスクロール位置の違いだけ。PC はいつも左のパネル
         // ------------------------------------------------------------------
-        const sheetEl = $('sheet');
-        function sheetHeights() {
-            const vh = window.innerHeight || 800;
-            return { peek: peekHeight(), half: Math.round(vh * 0.56), full: Math.max(260, vh - 8) };
+        const feedEl = $('feed');
+        const feedThreshold = () => Math.max(0, splitHeight() - ($('safe-cover').offsetHeight || 0));
+        function markView(name) {
+            state.view = name;
+            document.body.setAttribute('data-view', name);
+            $('events').classList[name === 'globe' || isDesktop() ? 'remove' : 'add']('away');
+            $('feed').setAttribute('aria-hidden', String(name === 'globe' && !isDesktop()));
+            $('sheet').setAttribute('aria-hidden', String(name !== 'globe' || isDesktop()));
         }
-        function showSheetAt(h, full) {
-            sheetEl.style.transform = `translateY(${Math.max(0, full - h)}px)`;
+        function scrollFeed(top, smooth) {
+            if (feedEl.scrollTo && smooth && !reducedMotion()) feedEl.scrollTo({ top, behavior: 'smooth' });
+            else feedEl.scrollTop = top;
         }
-        function setSheet(name, opts) {
+        // 一覧の中身が入れ替わるとき、下まで送っていたら先頭へ戻す
+        function toFeedTop() {
+            const top = isDesktop() || !map ? 0 : feedThreshold();
+            if (feedEl.scrollTop > top) scrollFeed(top);
+        }
+        function setView(name, opts) {
             opts = opts || {};
-            state.sheet = name;
-            sheetEl.setAttribute('data-state', name);
-            const h = sheetHeights();
-            document.documentElement.style.setProperty('--peek', h.peek + 'px');
-            sheetEl.classList.toggle('open', name !== 'peek');
-            if (isDesktop()) {
-                sheetEl.style.height = sheetEl.style.transform = '';
-                $('browse').style.setProperty('--vis', '100%');
-            } else {
-                sheetEl.style.height = h.full + 'px';
-                showSheetAt(h[name], h.full);
-                if (name !== 'peek') $('browse').style.setProperty('--vis', h[name] + 'px');
+            if (isDesktop()) name = 'split';
+            else if (!map) name = 'feed';
+            const from = state.view;
+            markView(name);
+            measureInsets();
+            if (!opts.keepScroll && map && !isDesktop() && name !== 'globe') {
+                // 地球儀を大きくしていた状態から戻るときは、動きは一覧のせり上がりだけにする
+                scrollFeed(name === 'feed' ? feedThreshold() : 0, from !== 'globe' && opts.smooth !== false);
             }
-            $('events').classList.toggle('away', name !== 'peek' && !isDesktop());
-            if (name !== 'peek' || isDesktop()) renderBrowse();
-            if (!opts.keepMap && name !== 'full') applyLayout(true);
+            if (!opts.keepMap && name !== 'feed' && from !== name) applyLayout(true);
+            if (state.loaded) renderFeed();
         }
-        function openList(tab) {
-            state.tab = tab || 'city';
-            state.limit = LIST_PAGE;
-            if (state.tab === 'city' && !selectedCity()) state.tab = 'new';
-            setSheet(isDesktop() ? 'peek' : 'half');
-            $('list').scrollTop = 0;
+        function onFeedScroll() {
+            if (isDesktop() || !map || state.view === 'globe') return;
+            const name = feedEl.scrollTop >= feedThreshold() - 8 ? 'feed' : 'split';
+            if (name !== state.view) { markView(name); if (name === 'split' && state.loaded) applyLayout(false); }
         }
+        // 指の操作: 一覧の先頭から下へ引くと地球儀が大きくなる。カードは上で一覧、左右で前後の街
         function setupDrag() {
-            let start = null;
-            const begin = e => {
-                if (isDesktop() || (e.button !== undefined && e.button > 0)) return;
-                const full = sheetHeights().full;
-                const m = /translateY\(([\d.]+)px\)/.exec(sheetEl.style.transform);
-                start = { x: e.clientX, y: e.clientY, h: full - (m ? Number(m[1]) : full - peekHeight()), full, axis: null, el: e.currentTarget, id: e.pointerId, samples: [] };
+            const sheet = $('feed-sheet');
+            let pull = null;
+            sheet.addEventListener('touchstart', e => {
+                pull = null;
+                if (isDesktop() || !map || e.touches.length !== 1 || feedEl.scrollTop > 0) return;
+                pull = { x: e.touches[0].clientX, y: e.touches[0].clientY, axis: null, dy: 0 };
+            }, { passive: true });
+            sheet.addEventListener('touchmove', e => {
+                if (!pull) return;
+                const dx = e.touches[0].clientX - pull.x, dy = e.touches[0].clientY - pull.y;
+                if (!pull.axis) {
+                    if (Math.hypot(dx, dy) < 8) return;
+                    pull.axis = dy > 0 && dy > Math.abs(dx) ? 'y' : 'other';
+                    if (pull.axis === 'y') sheet.classList.add('pulling');
+                }
+                if (pull.axis !== 'y') return;
+                pull.dy = Math.max(0, dy);
+                sheet.style.transform = `translateY(${pull.dy}px)`;
+                if (e.cancelable) e.preventDefault();
+            }, { passive: false });
+            const release = e => {
+                const p = pull;
+                pull = null;
+                if (!p || p.axis !== 'y') return;
+                sheet.classList.remove('pulling');
+                const open = e.type === 'touchend' && p.dy > 80;
+                if (open) { sheet.style.transform = ''; setView('globe'); }
+                else { sheet.classList.add('settle'); sheet.style.transform = ''; setTimeout(() => sheet.classList.remove('settle'), 240); }
+                swallowClick();
             };
-            const move = e => {
+            sheet.addEventListener('touchend', release);
+            sheet.addEventListener('touchcancel', release);
+            feedEl.addEventListener('scroll', onFeedScroll, { passive: true });
+
+            let start = null;
+            [$('grab'), $('card')].forEach(el => el.addEventListener('pointerdown', e => {
+                if (isDesktop() || (e.button !== undefined && e.button > 0)) return;
+                start = { x: e.clientX, y: e.clientY, axis: null, el: e.currentTarget, id: e.pointerId };
+            }));
+            window.addEventListener('pointermove', e => {
                 if (!start || e.pointerId !== start.id) return;
                 const dx = e.clientX - start.x, dy = e.clientY - start.y;
                 if (!start.axis) {
                     if (Math.hypot(dx, dy) < 8) return;
-                    start.axis = Math.abs(dx) > Math.abs(dy) && start.el.id === 'card' ? 'x' : 'y';
+                    start.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
                     try { start.el.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }
-                    if (start.axis === 'y') {
-                        sheetEl.classList.add('dragging');
-                        $('browse').style.setProperty('--vis', start.full + 'px');
-                        if (state.sheet === 'peek') renderBrowse();
-                    }
+                    if (start.axis === 'y') $('sheet').classList.add('dragging');
                 }
-                start.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
-                if (start.samples.length > 5) start.samples.shift();
-                if (start.axis === 'x') { $('card-body').style.transform = `translateX(${dx * 0.6}px)`; return; }
-                const hs = sheetHeights();
-                const h = Math.min(hs.full, Math.max(hs.peek - 24, start.h - dy));
-                showSheetAt(h, start.full);
-                // 引き上げ途中はカードと一覧を重ねて入れ替える
-                const k = Math.min(1, Math.max(0, (h - hs.peek) / 90));
-                $('card').style.cssText = `opacity:${1 - k};visibility:visible`;
-                $('browse').style.cssText = `--vis:${start.full}px;opacity:${k};visibility:visible`;
-            };
+                if (start.axis === 'x') $('card-body').style.transform = `translateX(${dx * 0.6}px)`;
+                else $('sheet').style.transform = `translateY(${Math.max(-60, Math.min(20, dy * 0.6))}px)`;
+                start.dx = dx; start.dy = dy;
+            });
             const end = e => {
                 if (!start || e.pointerId !== start.id) return;
                 const s = start;
                 start = null;
                 if (!s.axis) return;
-                suppressClick = true;
-                setTimeout(() => { suppressClick = false; }, 60);
-                const a = s.samples[0], b = s.samples[s.samples.length - 1];
-                const dt = a && b ? Math.max(16, b.t - a.t) : 16;
-                // pointercancel の座標は当てにならないので、最後に受け取った指の位置を使う
-                const last = e.type === 'pointercancel' && b ? b : { x: e.clientX, y: e.clientY };
-                if (s.axis === 'x') {
-                    $('card-body').style.transform = '';
-                    const dx = last.x - s.x, vx = a && b ? (b.x - a.x) / dt : 0;
-                    if (e.type !== 'pointercancel' && (Math.abs(dx) > 70 || Math.abs(vx) > 0.5)) step(dx < 0 ? 1 : -1);
-                    return;
-                }
-                const hs = sheetHeights();
-                const vy = a && b ? (b.y - a.y) / dt : 0;
-                const projected = s.h - (last.y - s.y) - vy * 180;
-                let best = 'peek';
-                ['half', 'full'].forEach(n => { if (Math.abs(hs[n] - projected) < Math.abs(hs[best] - projected)) best = n; });
-                sheetEl.classList.remove('dragging');
-                $('card').style.cssText = '';
-                $('browse').style.cssText = '';
-                if (best !== 'peek' && state.sheet === 'peek') { state.tab = selectedCity() ? 'city' : 'new'; state.limit = LIST_PAGE; }
-                setSheet(best);
+                swallowClick();
+                $('sheet').classList.remove('dragging');
+                $('sheet').style.transform = $('card-body').style.transform = '';
+                if (s.axis === 'x') { if (Math.abs(s.dx) > 70) step(s.dx < 0 ? 1 : -1); }
+                else if (s.dy < -40) setView('split');
             };
-            [$('grab'), $('card'), $('browse-head')].forEach(el => el.addEventListener('pointerdown', begin));
-            // 動きは画面全体で受ける(速く動かすと、指をつかむ前に細いつまみから外れることがある)
-            window.addEventListener('pointermove', move);
             window.addEventListener('pointerup', end);
             window.addEventListener('pointercancel', end);
-            $('grab').addEventListener('click', () => { if (!suppressClick) state.sheet === 'peek' ? openList('city') : setSheet('peek'); });
+            $('grab').addEventListener('click', () => { if (!suppressClick) setView('split'); });
         }
         let suppressClick = false;
+        function swallowClick() {
+            suppressClick = true;
+            setTimeout(() => { suppressClick = false; }, 80);
+        }
 
         // ------------------------------------------------------------------
         // 出来事
@@ -1689,11 +1956,13 @@
         function renderEvents() {
             const top = state.events.slice(0, EVENT_STRIP_MAX);
             $('events').hidden = !top.length;
-            $('events-list').innerHTML = top.map(ev =>
-                `<button type="button" class="ev-chip glass" data-act="event" data-id="${escapeHtml(ev.id)}">
+            const chip = (ev, cls) => `<button type="button" class="ev-chip${cls}" data-act="event" data-id="${escapeHtml(ev.id)}">
                     <span class="ev-top"><span class="tier ${ev.tier}">${TIERS[ev.tier].label}</span><span><b>${ev.countriesCount}カ国</b>が報道</span>${ev.rising ? '<span class="rise">▲急上昇</span>' : ''}</span>
                     <span class="ev-title">${escapeHtml(ev.title)}</span>
-                </button>`).join('');
+                </button>`;
+            $('events-list').innerHTML = top.map(ev => chip(ev, ' glass')).join('');
+            $('feed-events-list').innerHTML = state.events.map(ev => chip(ev, '')).join('');
+            $('feed-events').hidden = !top.length;
             markers.forEach(m => m.remove());
             markers = [];
             if (!map) return;
@@ -1719,7 +1988,7 @@
         // ------------------------------------------------------------------
         // 詳細(ニュース / 出来事)。開くと履歴に積むので、戻る操作で閉じられる
         // ------------------------------------------------------------------
-        let detail = null;          // { type: 'news'|'event', ref }
+        let detail = null;          // { type: 'news'|'event', ref, order: [キー], index }
         let pushed = false;         // 履歴に1つ積んだか
         let lastFocus = null;
 
@@ -1765,11 +2034,11 @@
             const url = safeHttpUrl(a.url, '');
             if (!url) return '';
             return `<a class="row" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">
-                <span class="c-text"><span class="meta"><b>${escapeHtml(a.country)}</b><span>${escapeHtml(a.sourceName)}</span></span><span class="c-title">${escapeHtml(a.title)}</span></span>${ICONS.out}</a>`;
+                <span class="c-text"><span class="meta"><b>${escapeHtml(a.country)}</b><span>${escapeHtml(a.sourceName)}</span></span><span class="h-title">${escapeHtml(a.title)}</span></span>${ICONS.out}</a>`;
         }
         function newsDetailHtml(it) {
             const kind = summaryKind(it.aiSummary, it.aiSummaryIsHeadlineOnly, it.title);
-            const src = it.imageUrl ? safeHttpUrl(it.imageUrl, '') : '';
+            const src = imageOf(it);
             const p = placeInfo(it);
             const clock = localClock(p.tz);
             const key = itemKey(it);
@@ -1777,18 +2046,18 @@
             const others = city ? city.items.filter(x => itemKey(x) !== key).slice(0, 8) : [];
             const ev = relatedEvent(it);
             const report = mailto(`せかにゅ 誤り報告: ${it.title || ''}`, `元記事URL: ${it.url || ''}\n\n【誤りの内容】\n`);
-            return `${src ? `<img class="d-img" src="${escapeHtml(src)}" alt="" referrerpolicy="no-referrer" ${IMG_EVENTS}>` : ''}
+            return `${src ? imgTag(src, 'd-img', true) : ''}
                 <div class="d-sec">
                     <div class="meta">${genreHtml(it)}<span>${escapeHtml(relTime(it.publishedAt || it.firstSeenAt))}</span></div>
                     <h2 class="d-title">${escapeHtml(it.title)}</h2>
                     <div class="meta"><b>${escapeHtml(placeText(it))}</b>${clock ? `<span>現地 <b>${clock.text}</b></span>` : ''}<span>${escapeHtml(it.sourceName || '')}</span></div>
-                    ${shareHtml(it.title || '', pageUrl('news=' + key))}
                     <div class="d-summary">
                         <div class="d-label">${kind.label}</div>
                         <p>${it.aiSummary ? leadHtml(it.aiSummary) : '詳しい内容は、下の「元記事を読む」から情報源のサイトでご確認ください。'}</p>
                     </div>
                     ${it.originalTitle && it.originalTitle !== it.title ? `<p class="d-small">原文の見出し: ${escapeHtml(it.originalTitle)}</p>` : ''}
                     <p class="d-small">${kind.note} <a href="${report}">誤りを報告</a></p>
+                    ${shareHtml(it.title || '', pageUrl('news=' + key))}
                 </div>
                 ${ev ? `<h3 class="d-h">同じ出来事を追う</h3>${eventRowHtml(ev)}` : ''}
                 ${others.length ? `<h3 class="d-h">${escapeHtml(city.ja)}の他のニュース</h3>${others.map(rowHtml).join('')}` : ''}`;
@@ -1801,13 +2070,13 @@
                     <div class="meta"><span class="tier ${ev.tier}">${TIERS[ev.tier].label}</span>${ev.rising ? '<span class="rise" style="margin:0">▲急上昇</span>' : ''}<span>${escapeHtml(eventPlace(ev))}</span>${ev.lastSeenAt ? `<span>${escapeHtml(relTime(ev.lastSeenAt))}に確認</span>` : ''}</div>
                     <h2 class="d-title">${escapeHtml(ev.title)}</h2>
                     <p class="d-count">${ev.countriesCount}カ国・${ev.sourcesCount}媒体が報道</p>
-                    ${shareHtml(ev.title, pageUrl('event=' + encodeURIComponent(ev.id)))}
                     <div class="d-summary">
                         <div class="d-label">${kind.label}</div>
                         <p>${ev.summary ? leadHtml(ev.summary) : '要約はまだありません。下の関連記事からご確認ください。'}</p>
                     </div>
                     <p class="d-small">${kind.note} <a href="${report}">誤りを報告</a></p>
                     ${ev.countries.length ? `<div class="chips">${ev.countries.map(c => `<span>${escapeHtml(c)}</span>`).join('')}</div>` : ''}
+                    ${shareHtml(ev.title, pageUrl('event=' + encodeURIComponent(ev.id)))}
                 </div>
                 ${articles ? `<h3 class="d-h">各国の報道</h3>${articles}` : ''}`;
         }
@@ -1821,14 +2090,24 @@
             return `<button type="button" class="btn save ${saved ? 'saved' : ''}" data-act="save" aria-pressed="${saved}">${ICONS.mark}${saved ? '保存済み' : '保存'}</button>` +
                 (url ? `<a class="btn primary" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">元記事を読む${ICONS.out}</a>` : '');
         }
-        function showDetail(type, ref) {
+        const detailHtml = (type, ref) => type === 'news' ? newsDetailHtml(ref) : eventDetailHtml(ref);
+        function showDetail(type, ref, order, nodes) {
             const wasOpen = !!detail;
-            detail = { type, ref };
-            $('detail-content').innerHTML = type === 'news' ? newsDetailHtml(ref) : eventDetailHtml(ref);
-            $('detail-content').scrollTop = 0;
+            const id = type === 'news' ? itemKey(ref) : ref.id;
+            order = order && order.includes(id) ? order : [id];
+            detail = { type, ref, order, index: order.indexOf(id) };
+            const content = $('detail-content');
+            // スワイプで送ったときは、下書きしておいた中身(読めた画像ごと)をそのまま移す
+            if (nodes && content.replaceChildren) content.replaceChildren(...nodes);
+            else content.innerHTML = detailHtml(type, ref);
+            content.scrollTop = 0;
             const foot = detailFootHtml(type, ref);
             $('detail-foot').innerHTML = foot;
             $('detail-foot').hidden = !foot;
+            $('detail-pager').hidden = order.length < 2;
+            $('detail-pos').textContent = `${detail.index + 1} / ${order.length}`;
+            $('detail-prev').disabled = detail.index <= 0;
+            $('detail-next').disabled = detail.index >= order.length - 1;
             const hash = type === 'news' ? '#news=' + itemKey(ref) : '#event=' + encodeURIComponent(ref.id);
             try {
                 if (wasOpen) history.replaceState({ sk: pushed }, '', hash);
@@ -1838,19 +2117,114 @@
             closeMenu();
             openPanel('detail');
         }
+        // 開いた一覧の並びで、となりの記事(出来事)
+        function neighbor(dir) {
+            if (!detail) return null;
+            for (let i = detail.index + dir; i >= 0 && i < detail.order.length; i += dir) {
+                const id = detail.order[i];
+                const ref = detail.type === 'news' ? findItem(id) : state.events.find(e => e.id === id);
+                if (ref) return ref;
+            }
+            return null;
+        }
+        function stepDetail(dir) {
+            const ref = neighbor(dir);
+            if (ref && !sliding) showDetail(detail.type, ref, detail.order);
+        }
+        // 詳細の左右スワイプ: 指に付いてきて、離すと吸い付く。縦の読み進めと、画面の端の「戻る」操作は邪魔しない
+        const EDGE_PX = 24;
+        let sliding = false;
+        function setupSwipe() {
+            const stage = $('detail-stage');
+            let swipe = null, ghost = null;
+            const width = () => stage.clientWidth || window.innerWidth || 390;
+            const place = (x, dir) => {
+                $('detail-content').style.transform = `translate3d(${x}px,0,0)`;
+                if (ghost) ghost.style.transform = `translate3d(${x + dir * width()}px,0,0)`;
+            };
+            const dropGhost = () => { if (ghost) ghost.remove(); ghost = null; };
+            stage.addEventListener('pointerdown', e => {
+                if (e.pointerType === 'mouse' || !detail || sliding || !e.isPrimary) return;
+                if (e.clientX < EDGE_PX || e.clientX > window.innerWidth - EDGE_PX) return;
+                swipe = { x: e.clientX, y: e.clientY, id: e.pointerId, axis: null, dir: 0, ref: null, samples: [] };
+            });
+            window.addEventListener('pointermove', e => {
+                if (!swipe || e.pointerId !== swipe.id) return;
+                const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+                if (!swipe.axis) {
+                    if (Math.hypot(dx, dy) < 10) return;
+                    if (Math.abs(dx) < Math.abs(dy) * 1.3) { swipe = null; return; }
+                    swipe.axis = 'x';
+                    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* 無視 */ }
+                }
+                const dir = dx < 0 ? 1 : -1;
+                if (dir !== swipe.dir) {
+                    dropGhost();
+                    swipe.dir = dir;
+                    swipe.ref = neighbor(dir);
+                    if (swipe.ref) {
+                        ghost = document.createElement('div');
+                        ghost.className = 'panel-scroll';
+                        ghost.setAttribute('aria-hidden', 'true');
+                        ghost.innerHTML = detailHtml(detail.type, swipe.ref);
+                        stage.appendChild(ghost);
+                    }
+                }
+                swipe.dx = dx;
+                swipe.samples.push({ t: e.timeStamp, x: e.clientX });
+                if (swipe.samples.length > 4) swipe.samples.shift();
+                place(swipe.ref ? dx : dx * 0.25, swipe.dir);
+            });
+            const end = e => {
+                if (!swipe || e.pointerId !== swipe.id) return;
+                const s = swipe;
+                swipe = null;
+                if (!s.axis) return;
+                swallowClick();
+                const a = s.samples[0], b = s.samples[s.samples.length - 1];
+                const vx = a && b && b.t > a.t ? (b.x - a.x) / (b.t - a.t) : 0;
+                const go = e.type === 'pointerup' && !!s.ref && (Math.abs(s.dx) > width() * 0.3 || vx * -s.dir > 0.4);
+                sliding = true;
+                const ms = reducedMotion() ? 0 : 220;
+                const moving = [$('detail-content'), ghost].filter(Boolean);
+                moving.forEach(el => { el.style.transition = `transform ${ms}ms cubic-bezier(.22,.8,.24,1)`; });
+                place(go ? -s.dir * width() : 0, s.dir);
+                setTimeout(() => {
+                    const content = $('detail-content');
+                    content.style.transition = '';
+                    if (go && detail) showDetail(detail.type, s.ref, detail.order, ghost && Array.from(ghost.childNodes));
+                    content.style.transform = '';
+                    dropGhost();
+                    sliding = false;
+                }, ms + 10);
+            };
+            window.addEventListener('pointerup', end);
+            window.addEventListener('pointercancel', end);
+        }
         function openItem(key) {
             const it = findItem(key);
             if (!it) return false;
+            const id = itemKey(it);
+            let order = orders.feed;
+            if ($('search').classList.contains('on')) order = orders.search;
+            else if (detail) {
+                // 詳細の中の「この街の他のニュース」から開いた
+                const city = state.cities.find(c => c.items.some(x => itemKey(x) === id));
+                order = detail.order.includes(id) ? detail.order : city ? city.items.map(itemKey) : [id];
+            } else if (state.view === 'globe' && !isDesktop() && selectedCity()) order = selectedCity().items.map(itemKey);
             closePanel('search');
-            const city = state.cities.find(c => c.items.some(x => itemKey(x) === itemKey(it)));
-            showDetail('news', it);
-            if (city && city.key !== state.cityKey) selectCity(city.key, { instant: true });
+            showDetail('news', it, order);      // 一覧の並びと位置はそのまま(閉じたら同じ場所に戻る)
             return true;
+        }
+        // 固有リンクで開いたときは、後ろの一覧もその街に合わせる
+        function followItem(it) {
+            const city = state.cities.find(c => c.items.some(x => itemKey(x) === itemKey(it)));
+            if (city && city.key !== state.cityKey) selectCity(city.key, { instant: true });
         }
         function openEvent(id, opts) {
             const ev = state.events.find(e => e.id === id);
             if (!ev) return false;
-            showDetail('event', ev);
+            showDetail('event', ev, state.events.map(e => e.id));
             if (!opts || opts.fly !== false) {
                 userMoved = false;
                 state.cityKey = null;
@@ -1889,7 +2263,9 @@
             try { id = decodeURIComponent(m[2]); } catch (e) { return false; }
             if (m[1] === 'event') return openEvent(id);
             const it = findItem(id);
-            return it ? openItem(itemKey(it)) : false;
+            if (!it) return false;
+            followItem(it);
+            return openItem(itemKey(it));
         }
 
         // ------------------------------------------------------------------
@@ -1971,9 +2347,9 @@
             drawCities();
             renderFilter();
             $('card-body')._html = null;
+            toFeedTop();
             showCity();
-            if (!keep && state.cities[0]) flyToCity(state.cities[0]);
-            if (state.sheet !== 'peek' || isDesktop()) renderBrowse();
+            if (!keep && state.cities[0]) flyToCity(state.cities[0], { instant: state.view === 'feed' });
         }
         function clearFilters() {
             state.genres = new Set(); state.region = null; state.country = null;
@@ -2002,6 +2378,7 @@
             let html = '';
             if (r.cities.length) html += `<div class="s-h">${q.trim() ? '街' : 'ニュースの多い街'}</div>` + r.cities.map(cityRowHtml).join('');
             if (r.items.length) html += '<div class="s-h">ニュース</div>' + r.items.map(rowHtml).join('');
+            orders.search = r.items.map(itemKey);
             if (!html) html = '<div class="empty"><b>見つかりませんでした</b>別の言葉や、国の名前で試してください。</div>';
             $('search-results').innerHTML = html;
             $('search-results').scrollTop = 0;
@@ -2022,21 +2399,31 @@
         const actions = {
             next: () => step(1),
             prev: () => step(-1),
-            open: () => openList('city'),
-            'close-sheet': () => setSheet('peek'),
-            tab: el => { state.tab = el.dataset.v; state.limit = LIST_PAGE; renderBrowse(); $('list').scrollTop = 0; },
-            more: () => { state.limit += LIST_PAGE; renderBrowse(); },
+            open: () => { state.tab = 'news'; setView('split'); },
+            globe: () => setView('split'),
+            'globe-large': () => setView('globe'),
+            saved: () => { state.tab = state.tab === 'saved' ? 'news' : 'saved'; state.limit = LIST_PAGE; toFeedTop(); renderFeed(); },
+            'saved-open': () => { closeMenu(); state.tab = 'saved'; state.limit = LIST_PAGE; setView('feed'); },
+            quick: el => {
+                const g = el.dataset.v;
+                state.genres = !g || (state.genres.size === 1 && state.genres.has(g)) ? new Set() : new Set([g]);
+                state.tab = 'news';
+                applyFilters(false);
+            },
+            more: () => { state.limit += LIST_PAGE; renderFeed(); },
+            'detail-prev': () => stepDetail(-1),
+            'detail-next': () => stepDetail(1),
             item: el => openItem(el.dataset.key),
             event: el => openEvent(el.dataset.id),
             'event-open': el => openEvent(el.dataset.id, { fly: false }),
-            city: el => { closePanel('search'); if (!isDesktop()) setSheet('peek'); selectCity(el.dataset.v); },
+            city: el => { closePanel('search'); if (!isDesktop() && state.view !== 'globe') setView('split'); selectCity(el.dataset.v); },
             back: () => closeDetail(),
             save: el => {
                 if (!detail || detail.type !== 'news') return;
                 const saved = toggleSaved(detail.ref);
                 $('detail-foot').innerHTML = detailFootHtml('news', detail.ref);
                 toast(saved ? '保存しました。一覧の「保存」で読めます' : '保存を解除しました');
-                if (state.sheet !== 'peek' || isDesktop()) renderBrowse();
+                renderFeed();
             },
             copy: el => {
                 const done = ok => toast(ok ? 'リンクをコピーしました' : 'コピーできませんでした');
@@ -2072,11 +2459,17 @@
                 else if ($('menu').classList.contains('on')) closeMenu();
                 else if ($('search').classList.contains('on')) actions['close-search']();
                 else if (detail) closeDetail();
-                else if (state.sheet !== 'peek') setSheet('peek');
+                else if (state.tab === 'saved') actions.saved();
+                else if (state.view === 'feed' && map && !isDesktop()) setView('split');
                 return;
             }
             if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName || '')) return;
-            if ($('search').classList.contains('on') || $('filter').classList.contains('on') || detail) return;
+            if ($('search').classList.contains('on') || $('filter').classList.contains('on')) return;
+            if (detail) {
+                if (e.key === 'ArrowRight') { e.preventDefault(); stepDetail(1); }
+                else if (e.key === 'ArrowLeft') { e.preventDefault(); stepDetail(-1); }
+                return;
+            }
             if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
             else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
         }
@@ -2087,7 +2480,10 @@
         function normalizePayload(data) {
             const items = Array.isArray(data) ? data : (data && Array.isArray(data.items) ? data.items : []);
             const events = data && Array.isArray(data.events) ? sortEvents(data.events.map(normalizeEvent).filter(Boolean)) : [];
-            return { items: items.filter(it => it && typeof it === 'object' && it.location), events, generatedAt: (data && data.generated_at) || null };
+            const kept = items.filter(it => it && typeof it === 'object' && it.location);
+            kept.forEach(it => { it.title = cleanHeadline(it.title, it.sourceName); });
+            events.forEach(ev => ev.articles.forEach(a => { a.title = cleanHeadline(a.title, a.sourceName); }));
+            return { items: kept, events, generatedAt: (data && data.generated_at) || null };
         }
         function setData(p) {
             const previewing = state.loaded && !state.failed && state.cityKey === null && !!state.nearest;
@@ -2182,15 +2578,17 @@
                 map.on('load', () => applyLayout(false));
             }
             setupDrag();
-            setSheet('peek', { keepMap: true });
+            setupSwipe();
+            if (!hasMap) document.body.classList.add('nomap');
+            setView('split', { keepMap: true });
             applyLayout(false);
-            const relayout = () => { setSheet(state.sheet); if (map) { map.resize(); applyLayout(false); } };
+            const relayout = () => { setView(state.view, { keepScroll: true, keepMap: true }); if (map) { map.resize(); applyLayout(false); } };
             window.addEventListener('resize', relayout);
             if (window.matchMedia) {
                 const mq = window.matchMedia('(prefers-color-scheme: dark)');
                 if (mq.addEventListener) mq.addEventListener('change', () => { if ((memoryPref || themePref()) === 'auto') setTheme(null); });
             }
-            if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { setSheet(state.sheet, { keepMap: true }); applyLayout(false); });
+            if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => applyLayout(false));
             setInterval(() => { if (state.loaded) { showCity(); } }, 30000);   // 現地時刻・「何分前」を進める
             setInterval(refresh, REFRESH_MS);
             setTheme(null);
