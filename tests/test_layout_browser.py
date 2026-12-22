@@ -250,6 +250,21 @@ def test_event_strip_scrolls_sideways_and_zero_events_hides_it(open_page):
     assert check_reticle["t"] > rect(quiet, "#top")["b"]
 
 
+@pytest.mark.parametrize("width,height,mobile", [(390, 844, True), (320, 568, True), (1440, 900, False)])
+def test_zoomed_all_the_way_out_the_globe_stays_big_and_names_stay_inside(open_page, width, height, mobile):
+    pg = open_page(width, height, mobile=mobile)
+    for center in ([-35, -30], [138, 60], [20, 0]):
+        pg.evaluate("(c) => map.jumpTo({center: c, zoom: 0})", center)
+        pg.wait_for_timeout(600)
+        g = pg.evaluate("(() => { const g = visibleGlobe(); return {x: g.x, y: g.y, r: g.r, h: document.getElementById('map').clientHeight}; })()")
+        want = width * 0.96 if mobile else g["h"] * 0.78
+        assert g["r"] * 2 >= want, "いちばん引いても地球は大きいまま"
+        outside = pg.evaluate("""() => { const g = visibleGlobe();
+            return map.queryRenderedFeatures({layers: ['cityname']}).filter(f => f.state.in).filter(f => {
+                const p = map.project(f.geometry.coordinates); return Math.hypot(p.x - g.x, p.y - g.y) > g.r; }).map(f => f.properties.name); }""")
+        assert outside == []
+
+
 @pytest.mark.parametrize("width,height,mobile", [(1440, 900, False), (1024, 700, False), (844, 390, True)])
 def test_wide_screens_use_a_side_panel(open_page, width, height, mobile):
     pg = open_page(width, height, mobile=mobile)

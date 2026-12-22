@@ -63,6 +63,7 @@ function fakeMapLibre(rec) {
     project(p) { const lng = p.lng ?? p[0], lat = p.lat ?? p[1]; return { x: 195 + (lng - this.center.lng) * 4, y: 400 - (lat - this.center.lat) * 4 }; }
     jumpTo(o) { this.center = { lng: o.center[0], lat: o.center[1] }; if (o.zoom !== undefined) this.zoom = o.zoom; rec.jumps.push(o); }
     easeTo() {} setPadding() {} resize() {} zoomIn() {} zoomOut() {}
+    setMinZoom(z) { rec.minZoom = z; }
     isMoving() { return false; }
     queryRenderedFeatures() { return rec.hitFeatures; }
   }
@@ -150,6 +151,7 @@ test('サンプルJSON: 街の点が地図に載り、1位の街のカードと�
   const h = await load(sample);
   const n = h.ev('state.cities.length');
   assert.ok(n > 5);
+  assert.ok(h.rec.minZoom > 1, '引きすぎて地球が小さな玉にならない下限を置く');
   assert.strictEqual(h.rec.sourceData.features.length, n);
   assert.deepStrictEqual(h.rec.layers.sort(), ['cityname', 'dots', 'glow', 'ring', 'selbase']);
   assert.strictEqual(h.rec.selected, 0);
@@ -187,7 +189,8 @@ test('地図を回して離すと照準の街を拾う。何も無い場所で�
   assert.ok(card.includes('いちばん近い街') && card.includes(b.ja) && card.includes(b.top.title), '近い街の下見を出す');
   assert.ok(/(北|北東|東|南東|南|南西|西|北西) [\d,]+km/.test(card), '方角と距離');
   assert.ok(!card.includes('まだニュースがありません'));
-  assert.strictEqual(h.getEl('next-btn').querySelector('.lbl').textContent, '近くの街');
+  assert.strictEqual(h.getEl('next-btn').querySelector('.lbl').textContent, 'この街へ');
+  assert.strictEqual(h.getEl('next-name').textContent, '', '下見中はボタンに街の名前を繰り返さない');
   h.act('next');
   assert.strictEqual(h.ev('state.cityKey'), b.key);
   move(b.lng + 40, b.lat);
