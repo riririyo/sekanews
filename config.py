@@ -130,9 +130,12 @@ AI_EST_TOKENS_BODY_SUMMARY = 2300
 AI_EST_TOKENS_HEADLINE_SUMMARY = 300
 
 # 実行時間の締め切り(開始からの秒数)。GitHub Actionsの40分制限に当たらないようにする。
-# SOFTを過ぎたら本文要約をやめて見出し要約にする。HARDを過ぎたらAIを呼ばずに書き出しへ進む。
-RUN_SOFT_DEADLINE_SEC = 14 * 60
-RUN_HARD_DEADLINE_SEC = 16 * 60
+# EVENTを過ぎたら出来事の数え直し(追加のAIパス)をやめる。SOFTを過ぎたら本文要約をやめて見出し要約にする。
+# HARDを過ぎたらAIを呼ばずに書き出しへ進む。
+# 2026-12: SOFT=14分だと、取得(約8分)+仕分け+出来事の判定だけで超えてしまい、本文要約が1件も実行されなかった。
+RUN_EVENT_DEADLINE_SEC = 15 * 60
+RUN_SOFT_DEADLINE_SEC = 23 * 60
+RUN_HARD_DEADLINE_SEC = 28 * 60
 
 # 修復ステップ: 地図にすでにある記事・大事件のうち、タイトルが日本語になっていない/要約が無いものを、
 # 1回の実行で最大この件数まで直す(新規の要約・和訳のあとに、残りのAI枠で行う)。

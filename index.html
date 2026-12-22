@@ -863,6 +863,12 @@
             maplibregl.addProtocol('land', async (params, abort) => {
                 const res = await fetch(params.url.slice('land://'.length), { signal: abort.signal });
                 if (!res.ok) throw new Error('HTTP ' + res.status);
+                // タイルの目録(TileJSON)にも「陸」の層を載せる。無いと読み込み時に「_land という層が無い」エラーになる
+                if (params.type === 'json') {
+                    const json = await res.json();
+                    if (Array.isArray(json.vector_layers)) json.vector_layers.push({ id: LAND_LAYER, fields: {} });
+                    return { data: json, cacheControl: res.headers.get('cache-control'), expires: res.headers.get('expires') };
+                }
                 const tile = new Uint8Array(await res.arrayBuffer());
                 const data = new Uint8Array(tile.length + land.length);
                 data.set(tile); data.set(land, tile.length);
@@ -1277,7 +1283,7 @@
                 if (maplibregl.addProtocol) addLandProtocol();
                 map = new maplibregl.Map({
                     container: 'map', style: baseStyle(PALETTE[theme()]), center: [138, 30], zoom: zoomFor(introRadius(), 30),
-                    transformRequest: (url, type) => type === 'Tile' && maplibregl.addProtocol ? { url: 'land://' + url } : undefined,
+                    transformRequest: (url, type) => (type === 'Tile' || type === 'Source') && maplibregl.addProtocol ? { url: 'land://' + url } : undefined,
                     attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
                     minZoom: 0.3, maxZoom: 12, fadeDuration: 120,
                     localIdeographFontFamily: "'Noto Sans JP', 'Hiragino Sans', sans-serif"

@@ -4,12 +4,15 @@ news_data.json(items + events)ができるところまで通しで動かす。""
 import json
 import random
 import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import article_body
 import pipeline
 from config import GENRE_COLORS, VALID_GENRES
+
+PUBLISHED = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat().replace("+00:00", "Z")   # 古いと除外される
 
 COUNTRIES = ["日本", "アメリカ", "イギリス", "フランス", "ドイツ", "イタリア", "スペイン", "ブラジル", "インド", "韓国",
              "中国", "トルコ", "ロシア", "カナダ", "オーストラリア", "メキシコ", "ケニア"]
@@ -34,7 +37,7 @@ class World:
         self.n += 1
         a = {"title": title, "url": f"https://news.google.com/rss/articles/CBM{self.n:05d}?oc=5",
              "domain": domain or f"{label}-paper{self.n % 3}.example", "socialimage": None,
-             "published_at": "2026-12-07T01:00:00Z", "_region_hint": "", "_country_label": label,
+             "published_at": PUBLISHED, "_region_hint": "", "_country_label": label,
              "_source_type": source_type, "_rank": rank, "_feed_country": feed_country, "_gl": "XX", "_hl": hl, "_japan": japan}
         self.articles.append(a)
         self.truth[title] = {"event_key": key, "country": country, "place": place, "region": region,
