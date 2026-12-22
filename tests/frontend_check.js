@@ -115,6 +115,7 @@ async function load(payload, opts = {}) {
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   if (rec.map) rec.map.fire('load');
+  if (rec.map && !opts.noIdle) rec.map.fire('idle');     // 景色が読めた → 起動の演出が終わる
   const h = { ctx, els, getEl, rec, store, location };
   h.ev = expr => vm.runInContext(expr, ctx);
   h.act = (name, dataset = {}) => { ctx.__el = { dataset }; return vm.runInContext(`actions[${JSON.stringify(name)}](__el)`, ctx); };
@@ -394,6 +395,36 @@ test('XSS: タイトル・地名・国名・媒体名はエスケープし、jav
     assert.ok(!/(href|src)="javascript:/i.test(s));
   }
   assert.ok(snapshots[0].includes('&lt;img src=x'));
+});
+
+test('起動: 1位の街を引きで正面に置き、読めるまでカードは読み込み中。読めたら一度だけ寄る', async () => {
+  const h = await load(sample, { noIdle: true, store: { sekanews_seen: '' } });
+  const c = h.ev('state.cities[0]');
+  assert.ok(Math.abs(h.rec.map.center.lng - c.lng) < 0.01, '最初から1位の街が正面');
+  assert.strictEqual(h.rec.jumps.length, 1);
+  assert.strictEqual(h.html('card-body'), '');
+  const wide = h.rec.map.zoom;
+  h.rec.map.fire('idle');
+  assert.ok(h.html('card-body').includes('c-title'));
+  assert.ok(h.rec.map.zoom > wide + 0.5);
+  assert.ok(h.rec.jumps.every(j => Math.abs(j.center[0] - c.lng) < 0.01), '別の地域を経由しない');
+});
+
+test('起動: 演出中に地図を触ったら、すぐやめてカードを出す', async () => {
+  const h = await load(sample, { noIdle: true, store: { sekanews_seen: '' } });
+  h.rec.map.container.listeners.pointerdown.forEach(fn => fn());
+  assert.ok(h.html('card-body').includes('c-title'));
+  const n = h.rec.jumps.length;
+  h.rec.map.fire('idle');
+  assert.strictEqual(h.rec.jumps.length, n, '後から勝手に動かさない');
+});
+
+test('陸の層: タイルに足す図形は、下地の海の上に敷く', async () => {
+  const h = await load(sample);
+  const layers = h.rec.mapOptions.style.layers;
+  assert.strictEqual(layers[0].paint['background-color'], h.ev('PALETTE.light.water'));
+  assert.deepStrictEqual([layers[1].id, layers[1]['source-layer']], ['land', '_land']);
+  assert.strictEqual(h.ev('landLayerBytes()[0]'), 0x1a);
 });
 
 test('地図が使えない端末でも、カードと一覧で読める', async () => {

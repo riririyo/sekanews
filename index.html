@@ -50,6 +50,7 @@
             --safe-bottom: env(safe-area-inset-bottom, 0px);
             --panel-w: 420px;
             --space: #eef1f4;
+            --sea: #cfdce6;                          /* 地図の海と同じ色 */
             --surface: #ffffff;
             --surface-2: #f2f4f6;
             --glass: rgba(255, 255, 255, 0.82);
@@ -68,6 +69,7 @@
         }
         html[data-theme="dark"] {
             --space: #070b10;
+            --sea: #0f1b28;
             --surface: #121a23;
             --surface-2: #1c2632;
             --glass: rgba(22, 31, 42, 0.80);
@@ -105,6 +107,10 @@
         #halo { position: fixed; z-index: 0; left: 0; top: 0; width: 1000px; height: 1000px; margin: -500px 0 0 -500px; pointer-events: none; transform: scale(0); border-radius: 50%;
             background: radial-gradient(closest-side, rgba(96,140,185,.34) 80%, rgba(96,140,185,.16) 83%, rgba(96,140,185,.05) 90%, rgba(96,140,185,0) 100%); }
         html[data-theme="dark"] #halo { background: radial-gradient(closest-side, rgba(90,160,240,.42) 80%, rgba(70,135,215,.17) 83.5%, rgba(60,120,200,.05) 91%, rgba(60,120,200,0) 100%); }
+        /* 起動直後: 地図の用意ができるまでは、海の色の丸(地球)だけを見せて、整ってから地図を重ねる */
+        #map { transition: opacity .24s ease-out; }
+        body.intro-veil #map { opacity: 0; transition: none; }
+        body.intro-veil #halo::after, body.intro-fade #halo::after { content: ""; position: absolute; inset: 100px; border-radius: 50%; background: var(--sea); }
         .maplibregl-canvas:focus-visible { outline: none; }
         #reticle {
             position: fixed; z-index: 3; left: 50%; top: 40%; width: 56px; height: 56px; margin: -28px 0 0 -28px;
@@ -819,7 +825,9 @@
                 sources: { om: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
                 sky: { 'atmosphere-blend': 0 },
                 layers: [
-                    { id: 'land', type: 'background', paint: { 'background-color': c.land } },
+                    // 下地は海の色。陸は読み込めたタイルにだけ敷く(読み込み中の場所が真っ白にならない)
+                    { id: 'ocean', type: 'background', paint: { 'background-color': c.water } },
+                    { id: 'land', type: 'fill', source: 'om', 'source-layer': LAND_LAYER, paint: { 'fill-color': c.land, 'fill-antialias': false } },
                     { id: 'ice', type: 'fill', source: 'om', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'ice'], paint: { 'fill-color': c.ice, 'fill-antialias': false } },
                     { id: 'green', type: 'fill', source: 'om', 'source-layer': 'landcover', minzoom: 5, filter: ['==', ['get', 'class'], 'wood'], paint: { 'fill-color': c.green, 'fill-opacity': lz([5, 7], [0, 1]) } },
                     { id: 'water', type: 'fill', source: 'om', 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel'], paint: { 'fill-color': c.water } },
@@ -837,6 +845,29 @@
                     country('country1', ['<=', ['get', 'rank'], 1], 0, lz([1, 4], [11.5, 15]))
                 ]
             };
+        }
+        // ベクトルタイルには「陸」の図形が無いので、受け取ったタイルにタイル全面の四角を1枚書き足す
+        const LAND_LAYER = '_land';
+        function landLayerBytes() {
+            const varint = n => { const out = []; while (n > 127) { out.push((n & 127) | 128); n >>>= 7; } out.push(n); return out; };
+            const zig = n => varint((n << 1) ^ (n >> 31));
+            const field = (tag, bytes) => [tag, ...varint(bytes.length), ...bytes];
+            const lo = -64, side = 4096 + 128;
+            const ring = [9, ...zig(lo), ...zig(lo), 26, ...zig(side), ...zig(0), ...zig(0), ...zig(side), ...zig(-side), ...zig(0), 15];
+            const layer = [...field(0x0a, [...LAND_LAYER].map(ch => ch.charCodeAt(0))), ...field(0x12, [0x18, 3, ...field(0x22, ring)]),
+                0x28, ...varint(4096), 0x78, 2];
+            return new Uint8Array(field(0x1a, layer));
+        }
+        function addLandProtocol() {
+            const land = landLayerBytes();
+            maplibregl.addProtocol('land', async (params, abort) => {
+                const res = await fetch(params.url.slice('land://'.length), { signal: abort.signal });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const tile = new Uint8Array(await res.arrayBuffer());
+                const data = new Uint8Array(tile.length + land.length);
+                data.set(tile); data.set(land, tile.length);
+                return { data: data.buffer, cacheControl: res.headers.get('cache-control'), expires: res.headers.get('expires') };
+            });
         }
         // 明暗の切り替え: スタイルを作り直さず、色だけ塗り替える(点や選択がそのまま残り、ちらつかない)
         function paintTheme() {
@@ -1093,6 +1124,7 @@
         function flyToCity(city, opts) {
             if (!map) return;
             opts = opts || {};
+            if (!opts.intro) endIntro();      // 起動の演出中に別の移動が始まったら、そちらを優先する
             stopTween(true);
             midFlight = opts.onMid || null;
             const from = map.getCenter();
@@ -1129,6 +1161,38 @@
                 }
             };
             tween = requestAnimationFrame(step);
+        }
+
+        // ---- 起動直後の見せ方 ----
+        // 1位の街を引きで正面に置き、その景色が読めてから、まっすぐ一度だけ寄る。それまでカードは読み込み中のまま。
+        // 指が触れたら、その場でやめて操作を渡す。
+        let intro = null;            // 演出中は { timer }。終わったら null
+        const INTRO_ZOOM_MS = 1600, INTRO_WAIT_MS = 2500, INTRO_GIVE_UP_MS = 7000;
+        const introRadius = () => homeRadius * 0.5;
+        function beginIntro() {
+            intro = { timer: setTimeout(endIntro, INTRO_GIVE_UP_MS), touched: false };   // データが来なくても地図は見せる
+            document.body.classList.add('intro-veil');
+        }
+        function unveil(instant) {
+            const cls = document.body.classList;
+            if (!cls.contains('intro-veil')) return;
+            cls.remove('intro-veil');
+            if (instant) return;
+            cls.add('intro-fade');                       // 地図が重なりきるまで、下の丸は残す
+            setTimeout(() => cls.remove('intro-fade'), 300);
+        }
+        function endIntro(opts) {
+            if (!intro) return;
+            clearTimeout(intro.timer);
+            intro = null;
+            unveil(opts && opts.instant);
+            if (state.loaded) showCity();
+        }
+        let touchedEarly = false;    // データが届く前に地図を触った(勝手に動かさない)
+        function interruptIntro() {
+            if (!intro) return;
+            if (!state.loaded) touchedEarly = true;
+            endIntro({ instant: true });
         }
 
         // 画面の表側にあって、照準(地図の中心)にいちばん近い街
@@ -1208,8 +1272,12 @@
             if (!window.maplibregl) return false;
             try {
                 measureInsets();
+                const size = mapSize();
+                homeRadius = globeRadius(size.w, size.h);
+                if (maplibregl.addProtocol) addLandProtocol();
                 map = new maplibregl.Map({
-                    container: 'map', style: baseStyle(PALETTE[theme()]), center: [138, 30], zoom: 1.4,
+                    container: 'map', style: baseStyle(PALETTE[theme()]), center: [138, 30], zoom: zoomFor(introRadius(), 30),
+                    transformRequest: (url, type) => type === 'Tile' && maplibregl.addProtocol ? { url: 'land://' + url } : undefined,
                     attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
                     minZoom: 0.3, maxZoom: 12, fadeDuration: 120,
                     localIdeographFontFamily: "'Noto Sans JP', 'Hiragino Sans', sans-serif"
@@ -1231,7 +1299,7 @@
             map.on('move', updatePlaceNames);       // 描く前に印を更新する
             map.on('render', updatePlaceNames);
             const canvas = map.getCanvasContainer();
-            ['pointerdown', 'wheel', 'touchstart'].forEach(t => canvas.addEventListener(t, () => { stopTween(); hideTip(); }, { passive: true }));
+            ['pointerdown', 'wheel', 'touchstart'].forEach(t => canvas.addEventListener(t, () => { interruptIntro(); stopTween(); hideTip(); }, { passive: true }));
             if (map.getCanvas().setAttribute) map.getCanvas().setAttribute('tabindex', '-1');   // キー操作は自前(←→)。空のフォーカス先を作らない
             map.on('movestart', e => { if (e.originalEvent) userMoved = true; });
             map.on('move', e => { if (e.originalEvent) userMoved = true; if (userMoved) onUserMove(); });
@@ -1332,8 +1400,8 @@
             let html;
             if (state.failed) {
                 html = '<div class="c-empty"><p>ニュースを読み込めませんでした。<br>通信の状態を確認して、もう一度お試しください。</p><button type="button" class="btn primary" style="margin-top:10px;padding:0 20px" data-act="reload">再読み込み</button></div>';
-            } else if (!state.loaded) {
-                return;
+            } else if (!state.loaded || intro) {
+                return;      // 読み込み中の表示のまま
             } else if (city) {
                 const it = city.top;
                 html = `<button type="button" class="c-head" data-act="open">
@@ -1434,6 +1502,7 @@
             return c ? c.items : [];
         }
         function renderBrowse() {
+            if (!state.loaded || intro) { $('list').innerHTML = ''; return; }   // 読み込み中に「ニュースがありません」と出さない
             const city = selectedCity();
             const clock = city && localClock(city.tz);
             $('browse-title').innerHTML = city
@@ -1886,6 +1955,7 @@
         }
         // 条件を変えた: 街を作り直す。今の街が残っていればそのまま、消えたらおすすめ1位へ回す
         function applyFilters(refocus) {
+            endIntro();
             const before = state.cityKey;
             state.cities = groupCities(filteredItems());
             state.limit = LIST_PAGE;
@@ -1979,8 +2049,8 @@
             theme: el => setTheme(el.dataset.v),
             dismiss: () => { closePanel('filter'); closeMenu(); },
             reload: () => location.reload(),
-            'zoom-in': () => map && map.zoomIn(),
-            'zoom-out': () => map && map.zoomOut()
+            'zoom-in': () => { if (map) { interruptIntro(); map.zoomIn(); } },
+            'zoom-out': () => { if (map) { interruptIntro(); map.zoomOut(); } }
         };
         function onClick(e) {
             const el = e.target.closest && e.target.closest('[data-act]');
@@ -2032,25 +2102,29 @@
             if (!res.ok) throw new Error('HTTP ' + res.status);
             return normalizePayload(await res.json());
         }
-        // 最初の一回だけ、地球儀がひと回りしてから1位の街で止まる(触ればすぐ止まる)
+        // 起動時の移動。初回は引きから寄る。2回目以降と「視差効果を減らす」設定では、最後の構図をそのまま出す
         function arrive(city) {
-            if (!map || !city) return;
+            if (!map || !city) return endIntro();
             const first = !store('sekanews_seen');
             store('sekanews_seen', '1');
-            if (!first || reducedMotion()) { flyToCity(city, { instant: true, radius: homeRadius }); return; }
-            const start = [city.lng - 130, 18];
-            map.jumpTo({ center: start, zoom: zoomFor(homeRadius, 18) });
-            let touched = false, done = false;
-            const cancel = () => { touched = true; };
-            map.getCanvasContainer().addEventListener('pointerdown', cancel, { once: true });
-            // 地図が描けてから回し始める(読み込み中に回し終わると、見えない)
+            if (!intro) {                       // 演出をやめた後(触った・待ちきれず地図を出した)
+                if (!touchedEarly) flyToCity(city, { radius: homeRadius });
+                return;
+            }
+            if (reducedMotion()) {
+                flyToCity(city, { instant: true, radius: homeRadius, intro: true });
+                return endIntro({ instant: true });
+            }
+            flyToCity(city, { instant: true, radius: first ? introRadius() : homeRadius, intro: true });
+            clearTimeout(intro.timer);
+            const mine = intro;
             const go = () => {
-                if (done || touched || state.cityKey !== city.key) return;
-                done = true;
-                flyToCity(city, { duration: 3400, radius: homeRadius, easing: t => 1 - Math.pow(1 - t, 3) });
+                if (intro !== mine) return;
+                endIntro();                     // 地図とカードを出して、同時に寄り始める
+                if (first) flyToCity(city, { duration: INTRO_ZOOM_MS, radius: homeRadius, easing: t => 1 - Math.pow(1 - t, 3) });
             };
             map.once('idle', go);
-            setTimeout(go, 6000);
+            intro.timer = setTimeout(go, INTRO_WAIT_MS);
         }
         async function loadData() {
             try {
@@ -2058,6 +2132,7 @@
             } catch (e) {
                 state.failed = true;
                 state.loaded = true;
+                endIntro();
                 showCity();
                 return;
             }
@@ -2066,7 +2141,11 @@
             const hash = location.hash;
             if (/^#(news|event)=/.test(hash)) {
                 try { history.replaceState(null, '', location.pathname + (location.search || '')); } catch (e) { /* 無視 */ }
-                if (openFromHash(hash)) return;
+                if (openFromHash(hash)) return endIntro();
+            }
+            if (touchedEarly && map) {
+                // 先に地図を回していた人には、いま見ている場所の街を出す
+                if (map.isMoving()) userMoved = true; else pickAtReticle();
             }
             arrive(selectedCity());
         }
@@ -2089,6 +2168,7 @@
             $('search-input').addEventListener('input', renderSearch);
             window.addEventListener('popstate', onPopState);
             const hasMap = initMap();
+            if (hasMap) beginIntro();
             if (!hasMap) toast('この端末では地図を表示できません。ニュースは下から読めます');
             if (map) {
                 map.on('render', () => { hideBackMarkers(); placeHalo(); });
