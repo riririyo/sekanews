@@ -58,6 +58,8 @@
             --ink-3: #6b7683;
             --line: rgba(23, 32, 43, 0.10);
             --accent: #1f6feb;
+            --brand: #ee5a36;                       /* ロゴの朱色(照準に使う) */
+            --reticle-halo: rgba(255, 255, 255, .72);
             --primary: #17202b;
             --primary-ink: #ffffff;
             --warn: #a15c00;
@@ -74,6 +76,8 @@
             --ink-3: #8e9ba8;
             --line: rgba(255, 255, 255, 0.09);
             --accent: #6ea8ff;
+            --brand: #ff6b4a;
+            --reticle-halo: rgba(0, 0, 0, .42);
             --primary: #eef2f6;
             --primary-ink: #0d141c;
             --warn: #f5b554;
@@ -105,14 +109,11 @@
         #reticle {
             position: fixed; z-index: 3; left: 50%; top: 40%; width: 56px; height: 56px; margin: -28px 0 0 -28px;
             border-radius: 50%; pointer-events: none;
-            border: 1.5px solid var(--ink-3); opacity: .75;
-            box-shadow: 0 0 0 1px rgba(255,255,255,.55), inset 0 0 0 1px rgba(255,255,255,.55);
-            transition: transform .25s var(--ease), border-color .2s, opacity .2s, border-width .2s;
+            border: 1.5px solid var(--brand);
+            box-shadow: 0 0 0 2px var(--reticle-halo);
+            transition: transform .25s var(--ease), opacity .2s;
         }
-        html[data-theme="dark"] #reticle { box-shadow: 0 0 0 1px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.45); }
-        #reticle.locked { border: 2px solid var(--ink); opacity: .9; }
-        #reticle.moving { transform: scale(1.14); opacity: .9; }
-        #reticle.anim, #scan.anim { transition: transform .25s var(--ease), border-color .2s, opacity .2s, top .35s var(--ease); }
+        #reticle.moving { transform: scale(1.14); }
         #scan {
             position: fixed; z-index: 3; left: 50%; top: 40%; transform: translate(-50%, 40px);
             padding: 3px 12px; border-radius: 99px; background: var(--glass); box-shadow: var(--shadow);
@@ -181,12 +182,13 @@
             text-shadow: 0 0 3px var(--space), 0 0 3px var(--space), 0 0 3px var(--space); white-space: nowrap;
         }
         #credit a { text-decoration: none; }
+        #credit { padding: 0 7px; border-radius: 99px; background: var(--glass); }
         #sheet[data-state="full"] #credit { visibility: hidden; }
         #grab { height: 18px; display: grid; place-items: center; touch-action: none; cursor: grab; }
         #grab::before { content: ""; width: 36px; height: 5px; border-radius: 3px; background: var(--ink-3); opacity: .38; }
 
         #card { position: absolute; left: 0; right: 0; top: 18px; padding: 0 16px calc(12px + var(--safe-bottom)); touch-action: none; transition: opacity .15s, visibility .15s; }
-        #card-body { min-height: 108px; transition: transform .2s var(--ease), opacity .15s; }
+        #card-body { height: 112px; overflow: hidden; transition: transform .2s var(--ease), opacity .15s; }
         #card-body.swap { animation: swap .15s ease-out; }
         @keyframes swap { from { opacity: .15; } to { opacity: 1; } }
         .c-head { display: flex; align-items: baseline; gap: 8px; width: 100%; height: 44px; margin-top: -10px; padding-top: 7px; white-space: nowrap; }
@@ -204,10 +206,20 @@
         .pr { font-size: 10px; font-weight: 700; color: var(--warn); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; line-height: 14px; }
         .c-title, .d-title, .ev-title { word-break: auto-phrase; text-wrap: pretty; }
         .c-title { font-size: 16px; font-weight: 700; line-height: 1.45; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-        .thumb { width: 66px; height: 66px; border-radius: 12px; object-fit: cover; flex-shrink: 0; background: var(--surface-2); }
+        .thumb { width: 66px; height: 66px; border-radius: 12px; object-fit: cover; flex-shrink: 0; }
+        .thumb, .d-img { opacity: 0; transition: opacity .18s; }   /* 読めた画像だけをふわっと出す(灰色の空箱は見せない) */
+        .thumb.in, .d-img.in { opacity: 1; }
         .c-empty { padding: 4px 0; }
         .c-empty p { font-size: 15px; font-weight: 700; line-height: 1.6; }
         .c-empty small { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+
+        /* 照準の先に街が無いときの「いちばん近い街」 */
+        .c-near { display: block; width: 100%; }
+        .c-near-top { display: flex; justify-content: space-between; align-items: center; height: 20px; margin-top: -2px; font-size: 12px; font-weight: 700; color: var(--brand); }
+        .c-dist { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
+        .c-dist svg.ic { width: 15px; height: 15px; stroke-width: 2; }
+        .c-near .c-city-line { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; white-space: nowrap; }
+        .c-near .c-title { font-size: 15px; }
 
         #card-nav { display: grid; grid-template-columns: 48px 80px 1fr; gap: 8px; margin-top: 10px; }
         .btn { height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 700; background: var(--surface-2); text-decoration: none; white-space: nowrap; min-width: 0; text-align: center; }
@@ -224,7 +236,7 @@
         #browse { display: flex; flex-direction: column; height: calc(var(--vis, 100%) - 18px); opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s linear .2s; }
         #sheet.open #card { opacity: 0; visibility: hidden; }
         #sheet.open #browse { opacity: 1; visibility: visible; transition: opacity .2s; }
-        #browse-head { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; min-height: 44px; }
+        #browse-head { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; min-height: 44px; touch-action: none; }
         #browse-title { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #browse-title small { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-left: 8px; }
         .icon-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; }
@@ -266,7 +278,7 @@
         .panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 
         #detail-content { padding: 0 0 24px; }
-        .d-img { display: block; width: calc(100% - 32px); margin: 0 16px 16px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px; background: var(--surface-2); }
+        .d-img { display: block; width: calc(100% - 32px); margin: 0 16px 16px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px; }
         .d-sec { padding: 0 20px; }
         .d-title { font-size: 22px; font-weight: 700; line-height: 1.45; margin: 6px 0 8px; overflow-wrap: anywhere; }
         .d-summary { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -275,7 +287,8 @@
         .d-summary p strong { color: var(--ink); font-weight: 700; }
         .d-small { font-size: 11px; color: var(--ink-3); line-height: 1.7; margin-top: 10px; overflow-wrap: anywhere; }
         .d-small a { display: inline-block; padding: 4px 0; }
-        .share { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+        .share { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; margin-top: 12px; }
+        .share .btn { font-size: 13px; }
         .d-h { font-size: 13px; font-weight: 700; padding: 0 20px; margin: 28px 0 4px; }
         .d-count { font-size: 18px; font-weight: 700; margin-top: 4px; }
         .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -344,7 +357,7 @@
             #sheet { top: 0; right: auto; width: var(--panel-w); transform: none !important; border-radius: 0; box-shadow: 1px 0 0 var(--line), 6px 0 24px rgba(17,28,45,.08); will-change: auto; display: flex; flex-direction: column; padding-top: 64px; transition: none; }
             #grab { display: none; }
             #card, #sheet.open #card { position: static; opacity: 1; visibility: visible; padding: 0 16px 16px; border-bottom: 1px solid var(--line); }
-            #card-body { min-height: 108px; }
+            #card-body { height: auto; min-height: 112px; }
             #card-nav { grid-template-columns: 48px 1fr; }
             #list-btn { display: none; }
             #browse, #sheet.open #browse { opacity: 1; visibility: visible; flex: 1; min-height: 0; height: auto; padding-top: 12px; }
@@ -490,7 +503,8 @@
         const REPORT_TO = 'sekai.news.info@gmail.com';
         const LIST_PAGE = 40;
         const EVENT_STRIP_MAX = 6;
-        const PICK_RADIUS_PX = 60;         // 照準がこの距離内の街を拾う
+        const PICK_RADIUS_PX = 90;         // 離したとき、照準がこの距離内の街は吸い寄せて選ぶ
+        const LABEL_MAX = 6;               // 地図に名前を出す街の数(選んでいる街を含む)
         const REFRESH_MS = 10 * 60 * 1000;
 
         const GENRES = [ // pipeline側の VALID_GENRES と同じ順。色は明暗どちらの地図でも見分けられるものにそろえる
@@ -773,7 +787,12 @@
                 layout: { 'text-field': nameJa, 'text-font': [font], 'text-size': size, 'text-max-width': 7, 'text-padding': 8 },
                 paint: { 'text-color': color, 'text-halo-color': c.halo, 'text-halo-width': 1.2 }
             }, extra || {});
-            const country = (id, rankFilter, minzoom, size) => label(id, ['all', ['==', ['get', 'class'], 'country'], rankFilter], size, 'Noto Sans Bold', c.label, minzoom ? { minzoom } : {});
+            const country = (id, rankFilter, minzoom, size) => {
+                const l = label(id, ['all', ['==', ['get', 'class'], 'country'], rankFilter], size, 'Noto Sans Bold', c.label, minzoom ? { minzoom } : {});
+                // ニュースの点と重なる国名は、消さずにずらして置く
+                Object.assign(l.layout, { 'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.9 });
+                return l;
+            };
             return {
                 version: 8,
                 projection: { type: 'globe' },
@@ -810,21 +829,65 @@
                 Object.entries(layer.paint || {}).forEach(([k, v]) => map.setPaintProperty(layer.id, k, v));
             });
         }
+        // 点の形。SDF画像にしておくと色と白縁を後から指定でき、シンボルなので下の地名が自動でよけてくれる
+        const DOT_IMG_R = 24, DOT_IMG_SIZE = 64;   // pixelRatio 2 なので、icon-size 1 で半径12px
+        function dotImage() {
+            const n = DOT_IMG_SIZE, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+                const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) - DOT_IMG_R;
+                const i = (y * n + x) * 4;
+                data[i] = data[i + 1] = data[i + 2] = 255;
+                data[i + 3] = Math.max(0, Math.min(255, Math.round(255 * (0.75 - d / 8))));
+            }
+            return { width: n, height: n, data };
+        }
         // ニュースの点。大きさは件数とおすすめ度、色はいちばんの記事のジャンル。選択は feature-state で切り替える
         function newsLayers(c) {
             const sel = ['boolean', ['feature-state', 'sel'], false];
-            const r = extra => ['interpolate', ['linear'], ['zoom'],
-                0.5, ['+', ['*', ['get', 'r'], 0.8], ['case', sel, extra, 0]],
-                3, ['+', ['get', 'r'], ['case', sel, extra, 0]],
-                8, ['+', ['*', ['get', 'r'], 1.35], ['case', sel, extra, 0]]];
+            const size = ['interpolate', ['linear'], ['zoom'],
+                0.5, ['/', ['*', ['get', 'r'], 0.55], 12],
+                2.5, ['/', ['get', 'r'], 12],
+                8, ['/', ['*', ['get', 'r'], 1.3], 12]];
             return [
-                { id: 'glow', type: 'circle', source: 'cities', filter: ['get', 'fresh'], paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['*', ['get', 'r'], 2.6], 'circle-blur': 1, 'circle-opacity': 0.6, 'circle-pitch-alignment': 'map' } },
-                { id: 'ring', type: 'circle', source: 'cities', paint: { 'circle-color': ['get', 'color'], 'circle-radius': r(12), 'circle-opacity': ['case', sel, 0.22, 0] } },
-                { id: 'dots', type: 'circle', source: 'cities', layout: { 'circle-sort-key': ['get', 'sort'] }, paint: { 'circle-color': ['get', 'color'], 'circle-radius': r(3), 'circle-stroke-color': ['case', sel, c.sel, c.dotStroke], 'circle-stroke-width': ['case', sel, 3, 1.4] } },
-                                { id: 'cityname', type: 'symbol', source: 'cities', filter: ['step', ['zoom'], ['<', ['get', 'order'], 8], 2.6, true],
-                  layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.9, 'symbol-sort-key': ['get', 'order'], 'text-padding': 4 },
-                  paint: { 'text-color': c.city, 'text-halo-color': c.halo, 'text-halo-width': 1.6 } }
+                { id: 'glow', type: 'circle', source: 'cities', filter: ['get', 'fresh'], paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['*', ['get', 'r'], 2.4], 'circle-blur': 1, 'circle-opacity': 0.55, 'circle-pitch-alignment': 'map' } },
+                { id: 'ring', type: 'circle', source: 'cities', paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['+', ['get', 'r'], 11], 'circle-opacity': ['case', sel, 0.24, 0] } },
+                // 選んでいる街の白い縁は円の層で描く(SDF画像の縁取りは、小さい点で太くすると四角く欠ける)
+                { id: 'selbase', type: 'circle', source: 'cities', paint: { 'circle-color': c.sel, 'circle-opacity': ['case', sel, 1, 0],
+                    'circle-radius': ['interpolate', ['linear'], ['zoom'], 0.5, ['+', ['*', ['get', 'r'], 0.55], 2.5], 2.5, ['+', ['get', 'r'], 3], 8, ['+', ['*', ['get', 'r'], 1.3], 3]],
+                    'circle-stroke-color': 'rgba(0,0,0,0.18)', 'circle-stroke-width': ['case', sel, 1, 0] } },
+                // 街の名前は点より下の層に置く(点が先に場所を取り、名前は空いた側に回る)
+                { id: 'cityname', type: 'symbol', source: 'cities', filter: ['==', ['get', 'key'], ''],
+                  layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 1.15, 'text-justify': 'auto', 'symbol-sort-key': ['get', 'order'], 'text-padding': 4 },
+                  paint: { 'text-color': c.city, 'text-halo-color': c.halo, 'text-halo-width': 1.6 } },
+                { id: 'dots', type: 'symbol', source: 'cities',
+                  layout: { 'icon-image': 'dot', 'icon-size': size, 'icon-allow-overlap': true, 'icon-ignore-placement': false, 'icon-padding': 1, 'symbol-sort-key': ['get', 'sort'] },
+                  paint: { 'icon-color': ['get', 'color'], 'icon-halo-color': ['case', sel, c.sel, c.dotStroke], 'icon-halo-width': ['interpolate', ['linear'], ['zoom'], 0.5, 0.6, 2.5, 1.3] } }
             ];
+        }
+        // 名前を出すのは、選んでいる街と、いま見えている範囲のおすすめ上位だけ。画面の端で切れる街や照準の輪に重なる街は出さない
+        let labelState = '';
+        function updateCityLabels() {
+            if (!mapReady || !map.getLayer('cityname')) return;
+            const { w, h } = mapSize();
+            const center = map.getCenter(), origin = map.project(center);
+            const selKey = state.cityKey || '';
+            const keys = selKey ? [selKey] : [];
+            for (const c of state.cities) {
+                if (keys.length >= LABEL_MAX) break;
+                if (c.key === selKey || distanceDeg(center, c) > 55) continue;
+                const p = map.project([c.lng, c.lat]);
+                if (p.x < 64 || p.x > w - 64 || p.y < insets.top + 24 || p.y > h - insets.bottom - 36) continue;
+                if (Math.hypot(p.x - origin.x, p.y - origin.y) < 80) continue;
+                keys.push(c.key);
+            }
+            const next = JSON.stringify([selKey, keys]);
+            if (next === labelState) return;
+            labelState = next;
+            map.setFilter('cityname', ['in', ['get', 'key'], ['literal', keys]]);
+            // 選んでいる街の名前は照準の輪の外へ出し、いちばん先に場所を取らせる
+            const isSel = ['==', ['get', 'key'], selKey];
+            map.setLayoutProperty('cityname', 'text-radial-offset', ['case', isSel, 2.8, 1.15]);
+            map.setLayoutProperty('cityname', 'symbol-sort-key', ['case', isSel, -1, ['get', 'order']]);
         }
         function cityFeatures() {
             return {
@@ -834,7 +897,7 @@
                     geometry: { type: 'Point', coordinates: [c.lng, c.lat] },
                     properties: {
                         key: c.key, name: c.ja, color: c.color, fresh: c.fresh, order: i,
-                        r: Math.min(11, Math.max(4, 3.2 + Number(c.top.score || 3) * 0.55 + Math.log2(c.items.length) * 2.2)),
+                        r: Math.min(12.5, Math.max(5.5, 3.8 + Number(c.top.score || 3) * 0.65 + Math.log2(c.items.length) * 2.2)),
                         sort: c.items.length * 10 + Number(c.top.score || 3)
                     }
                 }))
@@ -853,6 +916,7 @@
             map.removeFeatureState({ source: 'cities' });
             selectedId = null;
             map.getSource('cities').setData(cityFeatures());
+            labelState = '';
             markSelected();
         }
 
@@ -872,7 +936,7 @@
         function measureInsets() {
             if (isDesktop()) {
                 const ev = $('events');
-                insets.top = ev.offsetHeight ? 150 : 0;
+                insets.top = ev.offsetHeight ? 60 : 0;   // 出来事の札は地球に少し重ねてよい
                 insets.bottom = 0;
                 return;
             }
@@ -905,11 +969,18 @@
             const x = left + w / 2, y = insets.top + (h - insets.top - insets.bottom) / 2;
             ['reticle', 'scan'].forEach(id => { $(id).style.left = x + 'px'; $(id).style.top = y + 'px'; });
         }
+        // 最初の大きさ。スマホは地球の見かけの直径が画面幅の約2倍(大陸ひとつが大きく見える。つまめば全体も見える)、
+        // PCは地図の高さの約9割。透視投影で小さく見える分を逆算して、計算上の半径にする
+        function globeRadius(w, h) {
+            const visible = isDesktop() ? Math.min(h * 0.45, w * 0.48) : Math.min(w, h * 0.48);
+            const a = visible * visible / (1.5 * h);
+            return Math.max(120, a + Math.sqrt(a * a + visible * visible));
+        }
         function applyLayout(animate) {
             measureInsets();
             placeReticle();
             const { w, h } = mapSize();
-            homeRadius = Math.max(120, Math.min(w * (isDesktop() ? 0.42 : 0.66), (h - insets.top - (isDesktop() ? 0 : peekHeight())) * 0.62));
+            homeRadius = globeRadius(w, h);
             if (!map) return;
             const padding = { top: insets.top, bottom: insets.bottom, left: 0, right: 0 };
             const city = selectedCity();
@@ -939,7 +1010,7 @@
             }
             const duration = opts.duration || Math.round(850 + Math.min(1, dist / 120) * 450);
             const spread = Math.min(1, dist / 60);
-            const mid = Math.min(Math.sqrt(r0 * r1), homeRadius * 1.02);
+            const mid = Math.min(Math.sqrt(r0 * r1), homeRadius * 0.66);   // 遠くへ行くときはいったん引いて、どこへ向かうか見せる
             const dip = Math.max(0, Math.log(Math.sqrt(r0 * r1) / mid)) * spread + 0.07 * spread;
             let start = null;
             const step = now => {
@@ -987,9 +1058,11 @@
                 });
                 eventId = ev ? ev.id : null;
             }
-            if (key !== state.cityKey || eventId !== state.eventId) { state.cityKey = key; state.eventId = eventId; showCity(); }
+            const changed = key !== state.cityKey || eventId !== state.eventId;
+            state.cityKey = key; state.eventId = eventId;
+            if (changed || !key) showCity();   // 街が無いときは、距離と方角を毎回更新する
             // 拾った街は照準のまん中へそっと寄せる(どの街を指しているか迷わないように)
-            if (hit.city) flyToCity(hit.city, { duration: 320, radius: radiusAt(map.getZoom(), map.getCenter().lat), easing: t => 1 - Math.pow(1 - t, 3) });
+            if (hit.city) flyToCity(hit.city, { duration: 300, radius: radiusAt(map.getZoom(), map.getCenter().lat), easing: t => 1 - Math.pow(1 - t, 3) });
         }
 
         function cityAtPoint(point, slop) {
@@ -1041,12 +1114,14 @@
             if (map.keyboard && map.keyboard.disable) map.keyboard.disable();
             map.on('load', () => {
                 const c = PALETTE[theme()];
+                if (map.addImage) map.addImage('dot', dotImage(), { sdf: true, pixelRatio: 2 });
                 map.addSource('cities', { type: 'geojson', data: cityFeatures() });
                 newsLayers(c).forEach(l => map.addLayer(l));
                 mapReady = true;
                 paintTheme();
                 markSelected();
             });
+            map.on('idle', updateCityLabels);
             const canvas = map.getCanvasContainer();
             ['pointerdown', 'wheel', 'touchstart'].forEach(t => canvas.addEventListener(t, () => { stopTween(); hideTip(); }, { passive: true }));
             map.on('movestart', e => { if (e.originalEvent) userMoved = true; });
@@ -1085,9 +1160,14 @@
         // ------------------------------------------------------------------
         // 街カード
         // ------------------------------------------------------------------
+        // 読み込み済みの画像は描き直しのたびに薄くならないよう、すぐ出す
+        function revealLoaded(root) {
+            root.querySelectorAll('img.thumb').forEach(img => { if (img.complete && img.naturalWidth) img.classList.add('in'); });
+        }
+        const IMG_EVENTS = 'onload="this.classList.add(\'in\')" onerror="this.remove()"';
         function thumbHtml(it, eager) {
             const src = it.imageUrl ? safeHttpUrl(it.imageUrl, '') : '';
-            return src ? `<img class="thumb" src="${escapeHtml(src)}" alt="" ${eager ? '' : 'loading="lazy" '}referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+            return src ? `<img class="thumb" src="${escapeHtml(src)}" alt="" ${eager ? '' : 'loading="lazy" '}referrerpolicy="no-referrer" ${IMG_EVENTS}>` : '';
         }
         function genreHtml(it) {
             if (it.isSponsored) return '<span class="pr">PR</span>';
@@ -1104,6 +1184,35 @@
             const i = cityIndex(state.cityKey);
             if (i < 0) return state.nearest || state.cities[0];
             return state.cities[(i + 1) % n];
+        }
+        // 照準(地図の中心)から街への方角と距離
+        const DIRECTIONS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+        function bearingDeg(a, b) {
+            const R = Math.PI / 180, dLng = (b.lng - a.lng) * R;
+            const y = Math.sin(dLng) * Math.cos(b.lat * R);
+            const x = Math.cos(a.lat * R) * Math.sin(b.lat * R) - Math.sin(a.lat * R) * Math.cos(b.lat * R) * Math.cos(dLng);
+            return (Math.atan2(y, x) / R + 360) % 360;
+        }
+        function nearestCity() {
+            if (!state.nearest || cityIndex(state.nearest.key) < 0) {
+                const from = map ? map.getCenter() : { lat: 35, lng: 138 };
+                state.nearest = state.cities.slice().sort((a, b) => distanceDeg(from, a) - distanceDeg(from, b))[0];
+            }
+            return state.cities[cityIndex(state.nearest.key)];
+        }
+        function nearHtml(city) {
+            const it = city.top;
+            let dist = '';
+            if (map) {
+                const from = map.getCenter(), deg = bearingDeg(from, city);
+                const km = Math.max(10, Math.round(distanceDeg(from, city) * 111.2 / 10) * 10);
+                dist = `<span class="c-dist"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${Math.round(deg)}deg)"><path d="M12 19V5M6 11l6-6 6 6"/></svg>${DIRECTIONS[Math.round(deg / 45) % 8]} ${km.toLocaleString('en-US')}km</span>`;
+            }
+            return `<button type="button" class="c-near" data-act="city" data-v="${escapeHtml(city.key)}">
+                    <span class="c-near-top"><span>いちばん近い街</span>${dist}</span>
+                    <span class="c-city-line"><span class="c-city">${escapeHtml(city.ja)}</span><span class="c-country">${escapeHtml(city.country === city.ja ? '' : city.country)}</span></span>
+                    <span class="c-title">${escapeHtml(it.title)}</span>
+                </button>`;
         }
         let shownKey;
         function showCity() {
@@ -1141,14 +1250,15 @@
                         </span>
                     </button>`;
             } else {
-                html = '<div class="c-empty"><p>この辺りにはまだニュースがありません</p><small>地球儀を回すか、近くの街へ進んでください。</small></div>';
+                html = nearHtml(nearestCity());
             }
-            const key = state.cityKey || (state.eventId ? 'ev:' + state.eventId : null);
+            const key = state.cityKey || (state.eventId ? 'ev:' + state.eventId : state.nearest ? 'near:' + state.nearest.key : null);
             const changed = shownKey !== key;
             shownKey = key;
             if (body._html !== html) {
                 body._html = html;
                 body.innerHTML = html;
+                revealLoaded(body);
                 if (changed) { body.classList.remove('swap'); void body.offsetWidth; body.classList.add('swap'); }
             }
             const next = nextCity();
@@ -1157,6 +1267,7 @@
             if (lbl) lbl.textContent = city || !next ? '次の街' : '近くの街';
             $('prev-btn').disabled = $('next-btn').disabled = state.cities.length < 1;
             markSelected();
+            updateCityLabels();
             if (!map || !map.isMoving()) settleReticle();
             if (state.sheet !== 'peek' || isDesktop()) { if (changed && state.tab === 'city') $('list').scrollTop = 0; renderBrowse(); }
         }
@@ -1237,7 +1348,7 @@
             }
             html += `<div class="foot"><div>${escapeHtml(updatedLabel())}</div><a href="info.html#terms" target="_blank" rel="noopener noreferrer">利用規約・プライバシー</a><span>和訳・要約は自動作成 / 個人運営</span></div>`;
             const list = $('list');
-            if (list._html !== html) { list._html = html; list.innerHTML = html; }
+            if (list._html !== html) { list._html = html; list.innerHTML = html; revealLoaded(list); }
         }
         function updatedLabel() {
             const t = relTime(state.generatedAt);
@@ -1326,15 +1437,17 @@
                 setTimeout(() => { suppressClick = false; }, 60);
                 const a = s.samples[0], b = s.samples[s.samples.length - 1];
                 const dt = a && b ? Math.max(16, b.t - a.t) : 16;
+                // pointercancel の座標は当てにならないので、最後に受け取った指の位置を使う
+                const last = e.type === 'pointercancel' && b ? b : { x: e.clientX, y: e.clientY };
                 if (s.axis === 'x') {
                     $('card-body').style.transform = '';
-                    const dx = e.clientX - s.x, vx = a && b ? (b.x - a.x) / dt : 0;
+                    const dx = last.x - s.x, vx = a && b ? (b.x - a.x) / dt : 0;
                     if (e.type !== 'pointercancel' && (Math.abs(dx) > 70 || Math.abs(vx) > 0.5)) step(dx < 0 ? 1 : -1);
                     return;
                 }
                 const hs = sheetHeights();
                 const vy = a && b ? (b.y - a.y) / dt : 0;
-                const projected = s.h - (e.clientY - s.y) - vy * 180;
+                const projected = s.h - (last.y - s.y) - vy * 180;
                 let best = 'peek';
                 ['half', 'full'].forEach(n => { if (Math.abs(hs[n] - projected) < Math.abs(hs[best] - projected)) best = n; });
                 sheetEl.classList.remove('dragging');
@@ -1472,18 +1585,18 @@
             const others = city ? city.items.filter(x => itemKey(x) !== key).slice(0, 8) : [];
             const ev = relatedEvent(it);
             const report = mailto(`せかにゅ 誤り報告: ${it.title || ''}`, `元記事URL: ${it.url || ''}\n\n【誤りの内容】\n`);
-            return `${src ? `<img class="d-img" src="${escapeHtml(src)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+            return `${src ? `<img class="d-img" src="${escapeHtml(src)}" alt="" referrerpolicy="no-referrer" ${IMG_EVENTS}>` : ''}
                 <div class="d-sec">
                     <div class="meta">${genreHtml(it)}<span>${escapeHtml(relTime(it.publishedAt || it.firstSeenAt))}</span></div>
                     <h2 class="d-title">${escapeHtml(it.title)}</h2>
                     <div class="meta"><b>${escapeHtml(placeText(it))}</b>${clock ? `<span>現地 <b>${clock.text}</b></span>` : ''}<span>${escapeHtml(it.sourceName || '')}</span></div>
+                    ${shareHtml(it.title || '', pageUrl('news=' + key))}
                     <div class="d-summary">
                         <div class="d-label">${kind.label}</div>
                         <p>${it.aiSummary ? leadHtml(it.aiSummary) : '詳しい内容は、下の「元記事を読む」から情報源のサイトでご確認ください。'}</p>
                     </div>
                     ${it.originalTitle && it.originalTitle !== it.title ? `<p class="d-small">原文の見出し: ${escapeHtml(it.originalTitle)}</p>` : ''}
                     <p class="d-small">${kind.note} <a href="${report}">誤りを報告</a></p>
-                    ${shareHtml(it.title || '', pageUrl('news=' + key))}
                 </div>
                 ${ev ? `<h3 class="d-h">同じ出来事を追う</h3>${eventRowHtml(ev)}` : ''}
                 ${others.length ? `<h3 class="d-h">${escapeHtml(city.ja)}の他のニュース</h3>${others.map(rowHtml).join('')}` : ''}`;
@@ -1496,13 +1609,13 @@
                     <div class="meta"><span class="tier ${ev.tier}">${TIERS[ev.tier].label}</span>${ev.rising ? '<span class="rise" style="margin:0">▲急上昇</span>' : ''}<span>${escapeHtml(eventPlace(ev))}</span>${ev.lastSeenAt ? `<span>${escapeHtml(relTime(ev.lastSeenAt))}に確認</span>` : ''}</div>
                     <h2 class="d-title">${escapeHtml(ev.title)}</h2>
                     <p class="d-count">${ev.countriesCount}カ国・${ev.sourcesCount}媒体が報道</p>
+                    ${shareHtml(ev.title, pageUrl('event=' + encodeURIComponent(ev.id)))}
                     <div class="d-summary">
                         <div class="d-label">${kind.label}</div>
                         <p>${ev.summary ? leadHtml(ev.summary) : '要約はまだありません。下の関連記事からご確認ください。'}</p>
                     </div>
                     <p class="d-small">${kind.note} <a href="${report}">誤りを報告</a></p>
                     ${ev.countries.length ? `<div class="chips">${ev.countries.map(c => `<span>${escapeHtml(c)}</span>`).join('')}</div>` : ''}
-                    ${shareHtml(ev.title, pageUrl('event=' + encodeURIComponent(ev.id)))}
                 </div>
                 ${articles ? `<h3 class="d-h">各国の報道</h3>${articles}` : ''}`;
         }
@@ -1784,13 +1897,15 @@
             return { items: items.filter(it => it && typeof it === 'object' && it.location), events, generatedAt: (data && data.generated_at) || null };
         }
         function setData(p) {
+            const previewing = state.loaded && !state.failed && state.cityKey === null && !!state.nearest;
             state.items = p.items;
             state.events = p.events;
             state.generatedAt = p.generatedAt;
             state.cities = groupCities(filteredItems());
             state.loaded = true;
             state.failed = false;
-            if (cityIndex(state.cityKey) < 0) state.cityKey = state.cities[0] ? state.cities[0].key : null;
+            state.nearest = null;
+            if (cityIndex(state.cityKey) < 0 && !(previewing && map)) state.cityKey = state.cities[0] ? state.cities[0].key : null;
             renderEvents();
             drawCities();
             renderFilter();

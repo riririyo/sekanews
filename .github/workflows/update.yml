@@ -60,6 +60,31 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 pipeline.py
 
+      # main 以外のブランチで手動実行したときは、公開せずに生成結果を成果物として残す(中身の確認用)。
+      - name: Summarize run (non-main)
+        if: github.ref != 'refs/heads/main'
+        run: |
+          python3 - <<'PY' | tee run_summary.txt
+          import collections, json
+          d = json.load(open("news_data.json", encoding="utf-8"))
+          items = d.get("items", [])
+          print("generated_at:", d.get("generated_at"))
+          print("items:", len(items), "events:", len(d.get("events", [])))
+          print("with image:", sum(1 for i in items if i.get("imageUrl")))
+          for name, n in collections.Counter(i.get("category") for i in items).most_common():
+              print(" ", name, n)
+          PY
+          cat run_summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload generated data (non-main)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: news-data
+          path: |
+            news_data.json
+            run_summary.txt
+
       # 公開(gh-pagesへのデプロイ)は main ブランチで動いたときだけ。本番以外のブランチから
       # 手動実行(workflow_dispatch)しても、本番サイトを上書きしない(パイプラインの動作確認だけできる)。
       - name: Prepare publish folder

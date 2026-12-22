@@ -197,6 +197,25 @@ def test_sheet_can_be_dragged_up_and_down(open_page):
     check_home(pg, 390, 844)
 
 
+def test_sheet_returns_to_the_same_height_after_dragging(open_page):
+    pg = open_page()
+    before = rect(pg, "#sheet")["t"]
+    drag(pg, 195, rect(pg, "#grab")["t"] + 6, -260)
+    drag(pg, 120, rect(pg, "#browse-head")["t"] + 20, 500)
+    assert abs(rect(pg, "#sheet")["t"] - before) < 1
+
+
+def test_releasing_over_empty_sea_previews_the_nearest_city(open_page):
+    pg = open_page()
+    pg.evaluate("map.jumpTo({center: [-35, -35]}); userMoved = true; pickAtReticle()")
+    pg.wait_for_timeout(400)
+    text = pg.inner_text("#card-body")
+    assert "いちばん近い街" in text and "km" in text
+    pg.click("#card .c-near")
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("!!selectedCity()")
+
+
 def test_list_button_opens_half_and_keeps_the_city_on_screen(open_page):
     pg = open_page()
     pg.click("#list-btn")

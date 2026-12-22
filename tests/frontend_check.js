@@ -151,7 +151,7 @@ test('サンプルJSON: 街の点が地図に載り、1位の街のカードと�
   const n = h.ev('state.cities.length');
   assert.ok(n > 5);
   assert.strictEqual(h.rec.sourceData.features.length, n);
-  assert.deepStrictEqual(h.rec.layers.sort(), ['cityname', 'dots', 'glow', 'ring']);
+  assert.deepStrictEqual(h.rec.layers.sort(), ['cityname', 'dots', 'glow', 'ring', 'selbase']);
   assert.strictEqual(h.rec.selected, 0);
   const card = h.html('card-body');
   assert.ok(card.includes(h.ev('escapeHtml(state.cities[0].ja)')) && card.includes(h.ev('escapeHtml(state.cities[0].top.title)')));
@@ -183,10 +183,23 @@ test('地図を回して離すと照準の街を拾う。何も無い場所で�
   assert.strictEqual(h.ev('state.cityKey'), b.key);
   move(b.lng + 40, b.lat);
   assert.strictEqual(h.ev('state.cityKey'), null);
-  assert.ok(h.html('card-body').includes('この辺りにはまだニュースがありません'));
+  const card = h.html('card-body');
+  assert.ok(card.includes('いちばん近い街') && card.includes(b.ja) && card.includes(b.top.title), '近い街の下見を出す');
+  assert.ok(/(北|北東|東|南東|南|南西|西|北西) [\d,]+km/.test(card), '方角と距離');
+  assert.ok(!card.includes('まだニュースがありません'));
   assert.strictEqual(h.getEl('next-btn').querySelector('.lbl').textContent, '近くの街');
   h.act('next');
   assert.strictEqual(h.ev('state.cityKey'), b.key);
+  move(b.lng + 40, b.lat);
+  h.act('city', { v: b.key });
+  assert.strictEqual(h.ev('state.cityKey'), b.key, '下見のカードを押すとその街へ');
+});
+
+test('画像が無い記事にはサムネイルの枠を作らない。読み込みに失敗した画像は消す', async () => {
+  const h = await load(payload([item(1), item(2, { imageUrl: 'https://img.example/a.jpg' })]));
+  h.act('open'); h.act('tab', { v: 'new' });
+  assert.strictEqual(count(h.html('list'), '<img class="thumb"'), 1);
+  assert.ok(h.html('list').includes('onerror="this.remove()"'));
 });
 
 test('おすすめ順は同じ国・近所が続かない。同じ地名の記事は1つの街にまとまる', async () => {
@@ -221,6 +234,8 @@ test('詳細: 1文目を太字にし、本文からの要約と見出しから�
   assert.ok(/>原文の見出し</.test(open(3)));
   assert.ok(/元記事を読む/.test(h.html('detail-foot')) && /保存/.test(h.html('detail-foot')));
   assert.ok(h.html('detail-content').includes('原文の見出し: test story 4'));
+  const d = h.html('detail-content');
+  assert.ok(d.indexOf('class="share"') > 0 && d.indexOf('class="share"') < d.indexOf('class="d-summary"'), '共有は要約より上(下の固定ボタンに隠れない)');
   assert.ok(!/AI(が|によ|厳選)/.test(html.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), 'AIっぽい言い回しを使わない');
 });
 
