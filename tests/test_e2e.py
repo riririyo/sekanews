@@ -78,7 +78,7 @@ class FakeClient:
 
     def __init__(self, world):
         self.truth = world.truth
-        self.calls = {"triage": 0, "body": 0, "headline": 0}
+        self.calls = {"triage": 0, "body": 0, "headline": 0, "keys": 0}
 
     def has_providers(self):
         return True
@@ -96,7 +96,14 @@ class FakeClient:
         print("  [AI-USAGE] fake")
 
     def chat_json(self, system, user, temperature=0.3, validator=None, **kw):
-        if "event_key" in system:
+        if '{"keys":' in system:   # 出来事を数える専用パス(番号: event_key)
+            self.calls["keys"] += 1
+            out = {"keys": {}}
+            for line in user.split("\n"):
+                m = re.match(r"(\d+)\. (.*)$", line)
+                if m and m.group(2) in self.truth:
+                    out["keys"][m.group(1)] = self.truth[m.group(2)]["event_key"]
+        elif "event_key" in system:
             self.calls["triage"] += 1
             results = []
             for line in user.split("\n")[1:]:

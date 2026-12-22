@@ -8,19 +8,23 @@
 - **記事の本文を読んだ要約**: 選ばれた記事は本文を読んで日本語で要約します(本文が取れなかったものは「見出しからの推測」と明示)。
 - **日本・アメリカに偏らない**: 1カ国あたりのピン数に上限があります。
 
-設計の詳細は [`docs/v2-spec.md`](docs/v2-spec.md) にあります。
+設計の詳細は [`docs/v2-spec.md`](docs/v2-spec.md)(データ側)と [`docs/v3-brief.md`](docs/v3-brief.md)(地球儀の画面と v3 の変更)にあります。
 
 ## 全体の流れ(2時間ごとに自動更新)
 
 ```
 ① 取得        国別トップニュース(約70カ国) + 都市名検索(約95都市) + 面白系RSS/キーワード検索
 ② 見出しの仕分け  AIが見出しだけを見て event_key / 国 / 地名 / ジャンル / おすすめ度 を返す(最大250件。トークン予算あり)
-③ 大事件の判定   AIは使わない集計。国別トップの見出しをevent_keyでまとめ、報じている国数を数える
-④ ローカル枠の選抜  日本で報じ済み・大事件に含まれるものを除き、国別上限を守って新規14件
+③ 大事件の判定   国別トップ(各国10本まで)の国数を数える。英語以外は軽いAIパスでevent_key、英語版は見出しの重なりで束ねる
+④ ローカル枠の選抜  日本で報じ済み・大事件に含まれるものを除き、国別上限とジャンル上限を守って新規30件
 ⑤ 本文要約・和訳  大事件 → 新規ピン → 過去の未翻訳分の修復(最大20件)の順に、ページ本文を読んでAIが日本語要約
-⑥ 座標変換      Nominatim(1秒1回・キャッシュ利用)
-⑦ マージ・出力   前回分(48時間以内)と合わせて news_data.json(items + events)を出力
+⑥ 座標変換      Nominatim(1秒1回・キャッシュ利用)。タイムゾーン(tz)は timezonefinder
+⑦ マージ・出力   前回分(72時間以内)と合わせて news_data.json(items + events)を出力
 ```
+
+ニュース取得には締め切り(`NEWS_FETCH_DEADLINE_SEC`=12分)があり、Google Newsの失敗が続くと一度休みます。
+AIにも締め切り(`RUN_SOFT_DEADLINE_SEC` / `RUN_HARD_DEADLINE_SEC`)と予算(`AI_RUN_TOKEN_BUDGET`)があり、超えそうな回は
+本文要約を見出し要約に切り替えます。
 
 ### 大事件の判定(`events.py`)
 
@@ -54,7 +58,8 @@
 - 取得元の種類で点を補正する(`LOCAL_SOURCE_SCORE_BONUS`。都市検索を優先)。国別トップ由来は1回に
   `LOCAL_TOP_FEED_MAX_PER_RUN`(3)件まで(全国ニュース・国政ばかりにしない)。
 - 補正後の `score` の高い順に、**1カ国あたり地図全体の5%(`COUNTRY_SHARE_MAX`。300件なら15件)、日本は10件(`JAPAN_MAX_PINS`)**
-  を、既に地図にあるピンも含めて守りながら `NEW_PINS_PER_RUN`(14)件選ぶ。同点は、地図にあるピンが少ない国を優先して国をばらす。
+  を、既に地図にあるピンも含めて守りながら `NEW_PINS_PER_RUN`(30)件選ぶ。同点は、地図にあるピンが少ない国を優先して国をばらす。
+- 1回の選抜で、事件・事故は30%まで、スポーツは10%まで(`GENRE_SHARE_MAX`)。都市検索などから来た暮らし・文化・ほっこり・動物・珍ニュース・テックは加点する。
 
 ### 本文の要約(`article_body.py`)
 
@@ -92,7 +97,7 @@
 | `jatext.py` | タイトルが日本語になっているかの判定(修復ステップ用) |
 | `article_body.py` | 記事ページの取得、本文抽出、og:image抽出 |
 | `config.py` | 設定。基本ここの数字をいじるだけ |
-| `index.html` | フロント(地図)。`news_data.json` を読んで、出来事の円・帯とニュースのピンを出す。上のバー・出来事の帯・下のシート(PCは左パネル)の3つだけを地図に重ねる |
+| `index.html` | フロント(地球儀。MapLibre + OpenFreeMap)。街ごとの点と中央の照準、街カード(「次の街」で移動)、出来事の帯、引き上げると一覧になるシート(PCは左パネル) |
 | `info.html` | 利用規約・プライバシー |
 | `news_data.json` | 出力(mainのものは新スキーマのサンプル。Actionsが実データに置き換える) |
 | `tests/` | pytest(取得・AI・大事件・選抜・マージ・本文抽出・通しの動作)とフロントの確認(node) |
@@ -159,8 +164,8 @@ python3 -m pytest -q tests
 
 ネットワークは使いません(RSS/HTMLのフィクスチャと、モックしたAIで確認します)。`node` があれば、
 `index.html` のJSの構文チェックと、出来事の帯・円・シート・絞り込み・詳細・エスケープの確認(`tests/frontend_check.js`)も走ります。
-Playwright(Chromium)が入っていてCDN(Leaflet・Tailwind)に届く環境では、実ブラウザで配置(部品が重ならない・
-OpenStreetMapのクレジットが隠れない・タップ領域44px以上・シートのドラッグ)も確かめます(`tests/test_layout_browser.py`。無ければ自動でスキップ)。
+Playwright(Chromium)が入っていてCDN(MapLibre)に届く環境では、実ブラウザで配置(部品が重ならない・
+地図の出典が隠れない・タップ領域44px以上・次の街・シートのドラッグ・詳細と戻る)も確かめます(`tests/test_layout_browser.py`。無ければ自動でスキップ)。
 
 ## ネットに公開する(無料)
 
@@ -182,10 +187,10 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
 
 - **AIプロバイダ・モデル**: `AI_PROVIDERS`(上から順に試す)。
 - **更新間隔**: `UPDATE_INTERVAL_MINUTES`(既定120)。`update.yml` のcronと必ず一致させる。フロントの「次回更新予定」に使われる。
-- **ピンの総数・保持期間**: `MAX_PINS_TOTAL`(300)、`ITEM_MAX_AGE_HOURS`(48)、1回に足す件数 `NEW_PINS_PER_RUN`(14)。
+- **ピンの総数・保持期間**: `MAX_PINS_TOTAL`(300)、`ITEM_MAX_AGE_HOURS`(72)、1回に足す件数 `NEW_PINS_PER_RUN`(30)。
 - **国別の上限**: `COUNTRY_SHARE_MAX`(0.05)、`JAPAN_MAX_PINS`(10)。
 - **出来事のしきい値**: `NOTABLE_EVENT_MIN_COUNTRIES`(4)、`BIG_EVENT_MIN_COUNTRIES`(8)、`BIG_EVENT_MAJOR_COUNTRIES`(12)、`EVENT_KEY_MATCH_JACCARD`(0.6)、`EVENT_TTL_HOURS`(24)。
-- **AIに回す見出し数・予算**: `MAX_TRIAGE_PER_RUN`(250)、`TRIAGE_BATCH_SIZE`(35)、`TOP_TRIAGE_PER_COUNTRY`(5)、`AI_TRIAGE_TOKEN_BUDGET`(仕分けの上限)、`AI_RUN_TOKEN_BUDGET`(修復を回す上限)、`REPAIR_MAX_PER_RUN`(20)。1回約6万トークン。
+- **AIに回す見出し数・予算**: `MAX_TRIAGE_PER_RUN`(250)、`TRIAGE_BATCH_SIZE`(35)、`TOP_TRIAGE_PER_COUNTRY`(5)、`AI_TRIAGE_TOKEN_BUDGET`(仕分けの上限)、`AI_RUN_TOKEN_BUDGET`(1回の上限。超えそうなら要約を軽くする)、`EVENT_PASS_TOKEN_BUDGET`、`REPAIR_MAX_PER_RUN`(20)。1回あたり最大約15万トークンの想定(実際の量はログの `[BUDGET]` で確認)。
 - **ローカル枠の質**: `LOCAL_SOURCE_SCORE_BONUS`、`LOCAL_TOP_FEED_MAX_PER_RUN`。
 - **取得元**: `NEWS_COUNTRIES`(国別トップ)、`LOCAL_CITIES`(都市検索)、`ENABLE_TOP_FEEDS` / `ENABLE_LOCAL_CITY_FEEDS`、面白系の `FUNNY_*`。
 - **ジャンルと色**: `VALID_GENRES` / `GENRE_COLORS` / `GENRE_MIGRATION`。
@@ -206,10 +211,10 @@ cronは2時間ごと(`7 */2 * * *`)で、実行時間は `timeout-minutes: 40` �
 
 ## 既知の制約・トレードオフ
 
-- **Tailwind CSSはCDN版(JIT)のまま**。ビルドステップを増やさない方針。
+- **地図は外部の無料タイル(OpenFreeMap)と CDN の MapLibre に依存する**。届かないときもカードと一覧は読める。ビルドステップは無い。
 - **本文を読めない記事がある**: 有料記事・ボット弾き・Google Newsの中継URLの解決失敗などで本文が取れないことがあり、その場合は見出しからの推測になる。
   `_resolve_google_news_url` はGoogleの内部実装に依存するため、仕様変更で動かなくなる可能性がある(その場合も全体は止まらない)。
-- **大事件は国別トップの先頭数件(`TOP_TRIAGE_PER_COUNTRY`)だけで判定する**: トークン節約のため。順位の低い見出しは数えない。
+- **大事件は国別トップの先頭10件(`EVENT_PASS_PER_COUNTRY`)で判定する**。英語版の束ね方は控えめ(違う話を混ぜないことを優先)なので、言い回しが大きく違う見出しは数え漏れることがある。他国版の写しになっている版は数えない。
 - **event_keyのまとめは完全ではない**: AIが付けた短い英語名と単語の重なりによる判定なので、別の出来事が混ざる/同じ出来事が割れることがある。
   `EVENT_KEY_MATCH_JACCARD` で調整できる。
 - **重複除去は完全ではない**(タイトルの文字列類似度)。

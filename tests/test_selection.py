@@ -27,12 +27,12 @@ def run(triaged, event_urls=(), event_keys=(), japan_keys=(), existing=None, new
 def test_country_limits_from_config_values():
     assert country_pin_limit("ブラジル") == 15   # 300 * 5%
     assert country_pin_limit("日本") == 10
-    assert pipeline.MAX_PINS_TOTAL == 300 and pipeline.NEW_PINS_PER_RUN == 14
+    assert pipeline.MAX_PINS_TOTAL == 300 and pipeline.NEW_PINS_PER_RUN == 30
 
 
 def test_selects_new_pins_per_run_by_score():
     arts = [cand(i, country=f"国{i % 20}", score=1 + i % 5) for i in range(100)]
-    picked = run(arts)
+    picked = run(arts, new_count=14)
     assert len(picked) == 14
     assert all(a["ai_score"] == 5 for a in picked)   # 5点が20件あるので全部5点
 

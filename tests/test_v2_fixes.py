@@ -116,6 +116,7 @@ def test_summaries_still_run_when_triage_hits_its_budget(env, monkeypatch, capsy
     client = TokenClient(world, per_call=20000)
     payload = pipeline.main(client)
     assert client.calls["triage"] == 3                               # 仕分けは予算で打ち切り
+    assert client.calls["keys"] >= 1                                 # 出来事の専用パスは別の予算
     assert client.calls["body"] + client.calls["headline"] >= 1      # それでも要約は回る
     assert payload["events"] and all(e["summary"] for e in payload["events"])
     assert all(not needs_japanese_title(it["title"], it["originalTitle"], it["country"]) for it in payload["items"])

@@ -42,9 +42,9 @@ def test_unknown_old_genres_are_still_purged_and_new_genres_kept():
     assert {m["id"] for m in merged} == {2, 3}
 
 
-def test_expiry_is_48_hours_and_migration_is_idempotent():
-    assert pipeline.ITEM_MAX_AGE_HOURS == 48
-    prev = [item(1, "爆笑", hours_ago=47), item(2, "爆笑", hours_ago=49)]
+def test_expiry_is_72_hours_and_migration_is_idempotent():
+    assert pipeline.ITEM_MAX_AGE_HOURS == 72
+    prev = [item(1, "爆笑", hours_ago=71), item(2, "爆笑", hours_ago=73)]
     kept, expired, purged, migrated = pipeline.prepare_previous_items(prev, iso(2), NOW)
     assert [k["id"] for k in kept] == [1] and expired == 1 and migrated == 2 and purged == 0
     again, expired2, _, migrated2 = pipeline.prepare_previous_items(kept, iso(2), NOW)

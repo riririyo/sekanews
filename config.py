@@ -39,6 +39,9 @@ AI_PROVIDERS = [
             "openai/gpt-oss-20b",
             "meta-llama/llama-4-scout-17b-16e-instruct",
             "moonshotai/kimi-k2-instruct-0905",
+            # 予備の候補。/models の一覧に無ければ自動で外れる(名前は要確認)
+            "qwen/qwen3.8-27b",
+            "minimaxai/minimax-m2.7",
         ],
         "model_options": {"openai/gpt-oss": {"reasoning_effort": "low"}},
         "tpm": {
@@ -114,7 +117,16 @@ TRIAGE_TOP_SHARE = 0.6
 #   AI_TRIAGE_TOKEN_BUDGET: 仕分けがこれを超えたら、残りのバッチは回さず要約・和訳に枠を残す。
 #   AI_RUN_TOKEN_BUDGET   : 修復ステップ(過去の未翻訳分の直し)は、全体がこれを超えたら次回に回す。
 AI_TRIAGE_TOKEN_BUDGET = 45000
-AI_RUN_TOKEN_BUDGET = 110000
+AI_RUN_TOKEN_BUDGET = 150000
+# 1件あたりのトークン数の見積もり。予算を超えそうな回は、おすすめ度の低い記事から
+# 「本文から要約」をやめて「見出しからまとめて要約」に切り替える(それでも足りなければ件数を減らす)。
+AI_EST_TOKENS_BODY_SUMMARY = 2300
+AI_EST_TOKENS_HEADLINE_SUMMARY = 300
+
+# 実行時間の締め切り(開始からの秒数)。GitHub Actionsの40分制限に当たらないようにする。
+# SOFTを過ぎたら本文要約をやめて見出し要約にする。HARDを過ぎたらAIを呼ばずに書き出しへ進む。
+RUN_SOFT_DEADLINE_SEC = 26 * 60
+RUN_HARD_DEADLINE_SEC = 32 * 60
 
 # 修復ステップ: 地図にすでにある記事・大事件のうち、タイトルが日本語になっていない/要約が無いものを、
 # 1回の実行で最大この件数まで直す(新規の要約・和訳のあとに、残りのAI枠で行う)。
@@ -123,8 +135,9 @@ REPAIR_MAX_PER_RUN = 20
 # 国別トップニュースのうち、仕分けに回す各国の先頭件数(取得は NEWS_MAX_ITEMS_PER_COUNTRY 件まで)。
 TOP_TRIAGE_PER_COUNTRY = 5
 
-# 1回の実行で新しく地図に足すローカルニュースのピン数(1日約150件)
-NEW_PINS_PER_RUN = 14
+# 1回の実行で新しく地図に足すローカルニュースのピン数(実際の更新は1日3〜4回なので約100件)
+# 2026-12 v3: 14→30。
+NEW_PINS_PER_RUN = 30
 
 # 本文要約: 選ばれた記事のページを取得して本文を読むための設定
 ARTICLE_FETCH_TIMEOUT_SEC = 8          # 1ページの取得タイムアウト
@@ -143,6 +156,12 @@ BIG_EVENT_MAJOR_COUNTRIES = 12     # この国数以上は「特大」(見た目
 # event_keyの単語の重なり(Jaccard)がこれ以上なら同じ出来事。低いと別の出来事が混ざり
 # (例: "Earthquake hits Turkey" と "Earthquake hits Japan" が0.5)、高いと同じ出来事が割れて国数が足りなくなる。
 EVENT_KEY_MATCH_JACCARD = 0.6
+
+# 出来事を数えるための専用の軽いAIパス(2026-12 v3)。各国トップの見出し上位N件を、まとめて
+# 「番号: 英語のevent_key」だけ返させる。英語版のフィードは固有名詞と単語の重なりで束ねるのでAIを使わない。
+EVENT_PASS_PER_COUNTRY = 10
+EVENT_PASS_BATCH_SIZE = 60
+EVENT_PASS_TOKEN_BUDGET = 32000
 EVENT_TTL_HOURS = 24               # この時間再検出されなければ大事件を消す
 EVENT_MAX_RELATED_ARTICLES = 10    # 大事件1件に持たせる関連記事の最大数
 EVENT_MAX_DISPLAY = 20             # JSONに載せる出来事の最大数(画面の帯に出すのは段階順に最大6件)
@@ -166,6 +185,12 @@ NEWS_RSS_URL_TEMPLATE = "https://news.google.com/rss?hl={hl}&gl={gl}&ceid={ceid}
 # Google Newsへのリクエスト間隔(秒)。GDELTほど神経質になる必要はないが、
 # 短時間に連打すると一時的に弾かれることがあるので余裕を持たせてある。
 NEWS_REQUEST_DELAY_SEC = 1.5
+
+# ニュース取得全体の締め切り(秒)。過ぎたら残りのフィードは飛ばして先へ進む。
+NEWS_FETCH_DEADLINE_SEC = 12 * 60
+# Google Newsの5xx・429・通信エラーがこの回数続いたら、少し休んでから再開する。
+NEWS_FAIL_STREAK_LIMIT = 5
+NEWS_COOLDOWN_SEC = 60
 
 # 1リクエストのタイムアウト秒数。
 NEWS_REQUEST_TIMEOUT_SEC = 10
@@ -499,6 +524,12 @@ JAPAN_COUNTRY_NAME = "日本"
 LOCAL_SOURCE_SCORE_BONUS = {"local": 1.0, "funny_search": 0.5, "funny_rss": 0.5, "top": 0.0}
 LOCAL_TOP_FEED_MAX_PER_RUN = 3
 
+# 1回の選抜で、そのジャンルが占めてよい割合の上限(2026-12 v3。事件ばかりの地図にしない)。
+GENRE_SHARE_MAX = {"事件・事故": 0.3, "スポーツ": 0.1}
+# 都市検索・キーワード検索などから来た「その土地の話」を優先する加点。
+LIFE_GENRES = ["暮らし", "文化・エンタメ", "ほっこり", "動物", "珍ニュース", "テック・科学"]
+LIFE_GENRE_SCORE_BONUS = 0.5
+
 # 地域の一覧(フロントの総合画面の絞り込みチップの並びと、AIに選ばせる地域名)。
 # 地域は表示用の分類で、選抜のノルマには使わない。
 REGIONS = [
@@ -515,8 +546,8 @@ MAX_PINS_TOTAL = 300
 # 記事をどれくらいの期間、地図に残し続けるか(時間)。記事のpublishedAt(RSSに無ければ
 # 初めて取得した時刻)からこの時間を過ぎた記事は、次回更新時に地図から自動で消える。
 # 1回の更新で足すのは NEW_PINS_PER_RUN 件ずつなので、蓄積の仕組みで地図全体の密度を保つ。
-# 2026-12 v2: 120→48時間(2日)。
-ITEM_MAX_AGE_HOURS = 48
+# 2026-12 v2: 120→48時間。v3: 48→72時間(更新回数が少ないので、地図の件数を保つ)。
+ITEM_MAX_AGE_HOURS = 72
 
 # AIに判定させるジャンルの許容リスト。ここに無い値が返ってきたら除外扱いにする。
 # 2026-12 v2: 一般ニュースも扱うジャンルに作り直した(ほっこり・珍ニュースもこの中に混ざる)。
@@ -561,20 +592,19 @@ COUNTRY_ALIASES = {
     "belgium": "ベルギー", "austria": "オーストリア", "czech republic": "チェコ", "hungary": "ハンガリー",
 }
 
-# ジャンルごとのピンの色(フロントのTailwindカラーに合わせてある)。
-# 2026-12 v2: 11ジャンルを地図上で区別しやすいよう、色相をばらして割り当てた。
+# ジャンルごとのピンの色(index.html のジャンル色と合わせる)。
 GENRE_COLORS = {
-    "政治": "#2563eb",          # blue-600
-    "経済": "#64748b",          # slate-500
-    "事件・事故": "#dc2626",    # red-600
-    "災害・環境": "#ea580c",    # orange-600
-    "テック・科学": "#4f46e5",  # indigo-600
-    "スポーツ": "#84cc16",      # lime-500
-    "文化・エンタメ": "#9333ea",  # purple-600
-    "暮らし": "#0891b2",        # cyan-600
-    "ほっこり": "#ec4899",      # pink-500
-    "動物": "#10b981",          # emerald-500
-    "珍ニュース": "#f59e0b",    # amber-500
+    "政治": "#4F6BED",
+    "経済": "#0E9F8E",
+    "事件・事故": "#E5484D",
+    "災害・環境": "#F08C00",
+    "テック・科学": "#8E5CF2",
+    "スポーツ": "#2F9E44",
+    "文化・エンタメ": "#D6409F",
+    "暮らし": "#4C8DCB",
+    "ほっこり": "#FF7A59",
+    "動物": "#7FA02B",
+    "珍ニュース": "#E0A800",
 }
 
 # 似たタイトルの記事(同じ出来事を別ソースが報じたもの)を重複ピンとして弾くための
@@ -658,7 +688,7 @@ UPDATE_INTERVAL_MINUTES = 120
 # ---------------------------------------------------------------------------
 # 企業・個人からお金をもらって地図上に「広告ピン」を常時表示するための枠組み。
 # ここにエントリを追加すると、次回のpipeline.py実行から自動的に地図に反映される
-# (ニュースのように48時間で消えたりせず、ここに書いてある限り常に表示され続ける)。
+# (ニュースのように期限で消えたりせず、ここに書いてある限り常に表示され続ける)。
 # 表示上は必ず「PR」バッジが付き、広告であることが一目でわかるようにしてある
 # (2023年施行のステマ規制=景品表示法対応。広告と明示しない表示は不可)。
 # デフォルトは空(実際のスポンサーが決まったらここに追記する)。

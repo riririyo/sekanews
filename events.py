@@ -293,6 +293,137 @@ def cluster_by_event_key(articles, threshold=None):
     return clusters
 
 
+# ---------------------------------------------------------------------------
+# 英語の見出しを、AIを使わずに束ねる(固有名詞と単語の重なり)
+# ---------------------------------------------------------------------------
+# 見出しはevent_keyより語数が多く、タイトルケースで大文字だらけのこともあるので、Jaccardではなく
+# 「意味のある語が何語重なるか」と「短いほうに対する割合」で判定する。迷ったら束ねない
+# (違う話を混ぜると国数が水増しされるため)。
+_HEADLINE_NOISE = {
+    "say", "says", "said", "new", "news", "live", "update", "updates", "latest", "how", "what", "why", "who", "when",
+    "where", "will", "would", "could", "can", "may", "might", "report", "reports", "police", "man", "woman", "men",
+    "women", "people", "kill", "kills", "killed", "dead", "dies", "die", "death", "year", "years", "day", "days",
+    "week", "month", "today", "first", "last", "more", "than", "out", "up", "down", "off", "back", "set", "get",
+    "gets", "take", "takes", "make", "makes", "here", "this", "that", "these", "those", "it", "not", "no", "but",
+    "was", "were", "been", "being", "he", "she", "they", "we", "you", "i", "about", "against", "before", "during",
+    "under", "between", "government", "minister", "president", "court", "case", "video", "watch", "photos",
+    "world", "national", "local", "city", "state", "country", "top", "big", "major", "two", "three", "one",
+    "announce", "announces", "announced", "meet", "meets", "talk", "talks", "plan", "plans", "call", "calls", "warn",
+    "warns", "face", "faces", "show", "shows", "leader", "official", "officials",
+}
+_HEADLINE_NOISE_STEMS = {_stem(w) for w in _HEADLINE_NOISE | _STOPWORDS}
+
+
+_DEMONYM_COUNTRY = {
+    "french": "フランス", "british": "イギリス", "american": "アメリカ", "dutch": "オランダ", "swiss": "スイス",
+    "irish": "アイルランド", "greek": "ギリシャ", "polish": "ポーランド", "spanish": "スペイン", "turkish": "トルコ",
+    "korean": "韓国", "chinese": "中国", "japanese": "日本", "russian": "ロシア", "ukrainian": "ウクライナ",
+    "israeli": "イスラエル", "iranian": "イラン", "iraqi": "イラク", "indian": "インド", "german": "ドイツ",
+    "italian": "イタリア", "brazilian": "ブラジル", "mexican": "メキシコ", "canadian": "カナダ",
+    "australian": "オーストラリア", "egyptian": "エジプト", "saudi": "サウジアラビア",
+}
+
+
+def _country_of_word(word):
+    w = _fold_word(word)
+    return COUNTRY_ALIASES.get(w) or _DEMONYM_COUNTRY.get(w)
+
+
+def headline_signature(title):
+    """見出し1本を、比較用の (内容語, 固有名詞らしい語, 出てくる国) にする。"""
+    tokens, caps, countries = set(), set(), set()
+    for w in _latin_words(title or ""):
+        country = _country_of_word(w)
+        if country and w != "us":
+            countries.add(country)
+            continue
+        folded = _fold_word(w)
+        stem = _stem(folded)
+        if len(stem) < 2 or stem in _HEADLINE_NOISE_STEMS or _is_country_word(folded):
+            continue
+        tokens.add(stem)
+        if w[0].isupper() and stem not in _GENERIC_STEMS:
+            caps.add(stem)
+    return {"tokens": frozenset(tokens), "caps": frozenset(caps), "countries": frozenset(countries)}
+
+
+def headlines_match(a, b):
+    """2つの headline_signature が同じ出来事らしいか。
+    ・固有名詞を含む3語以上が重なる、または
+    ・固有名詞+小文字の普通の語(coalition など)の2語が重なり、短いほうの半分以上を占める
+      (人名の「姓+名」だけが重なる別の話は束ねない)。"""
+    if a["countries"] and b["countries"] and not (a["countries"] & b["countries"]):
+        return False
+    shared = a["tokens"] & b["tokens"]
+    proper = shared & a["caps"] & b["caps"]
+    if len(shared) < 2 or not proper:
+        return False
+    ratio = len(shared) / max(1, min(len(a["tokens"]), len(b["tokens"])))
+    if len(shared) >= 3:
+        return ratio >= 0.45
+    return bool(shared - proper) and ratio >= 0.5
+
+
+def _headline_key(members, core):
+    """英語の見出しのまとまりに付けるevent_key。いちばん短い見出しから、共通する語を元の表記のまま拾う。"""
+    title = min((m[1].get("title", "") for m in members), key=lambda t: (len(t), t))
+    words, seen = [], set()
+    for w in _latin_words(title):
+        stem = _stem(_fold_word(w))
+        if (stem in core or _country_of_word(w)) and stem not in seen:
+            seen.add(stem)
+            words.append(w)
+    if len(words) < 3:
+        words = _latin_words(title)
+    return " ".join(words[:8])
+
+
+def cluster_headlines(articles, key_clusters):
+    """event_keyを持たない英語の記事を、まずkeyのあるまとまり(key_clusters)に寄せ、残りは見出しどうしで束ねる。
+    key_clusters は cluster_by_event_key の戻り値(この関数が記事を足す)。新しいまとまりを加えたリストを返す。"""
+    anchors = []
+    for c in key_clusters:
+        sigs = [headline_signature(a.get("ai_event_key", "")) for a in c["articles"]]
+        anchors.append((c, sigs, c["articles"][0].get("ai_event_key", "")))
+
+    groups = []   # [(signature, article), ...] のリスト
+    for a in articles:
+        sig = headline_signature(a.get("title", ""))
+        if len(sig["tokens"]) < 3:
+            continue
+        target = None
+        for c, sigs, key in anchors:
+            for k in sigs:
+                shared = k["tokens"] & sig["tokens"]
+                if (len(shared) >= 2 and shared & k["caps"] and len(shared) >= 0.6 * len(k["tokens"])
+                        and not (k["countries"] and sig["countries"] and not k["countries"] & sig["countries"])):
+                    target = (c, key)
+                    break
+            if target:
+                break
+        if target:
+            target[0]["articles"].append({**a, "ai_event_key": target[1]})
+            continue
+        for g in groups:
+            # 先頭(核)の見出しと合うものだけを足す(AとB、BとCが似ているだけでAとCがつながるのを防ぐ)
+            if headlines_match(g[0][0], sig):
+                g.append((sig, a))
+                break
+        else:
+            groups.append([(sig, a)])
+
+    out = list(key_clusters)
+    for g in groups:
+        if len(g) < 2:
+            continue
+        counts = Counter(t for sig, _ in g for t in sig["tokens"])
+        core = {t for t, n in counts.items() if n * 2 >= len(g)}
+        key = _headline_key(g, core)
+        out.append({"token_sets": [key_tokens(key)],
+                    "articles": [{**a, "ai_event_key": key} for _, a in g]})
+    return out
+
+
 def _majority(values):
     """空でない値の最頻値(同数なら先に出たもの)。無ければ空文字。"""
     vals = [v for v in values if v]
@@ -332,8 +463,9 @@ def describe_cluster(cluster):
                    for a in members if (a.get("ai_place") or "").strip()]
     place = place_by_norm.get(_majority(norm_places), "") if norm_places else ""
     if not place:
-        place = _majority([a.get("ai_country", "") for a in members]) or _majority(
-            [a.get("_country_label", "") for a in members])
+        # 取得元フィードの国(_country_label)は「報じた国」であって起きた場所ではないので使わない。
+        # 分からなければ空のままにして、要約の段階でAIに場所を聞く。
+        place = _majority([a.get("ai_country", "") for a in members])
 
     # 代表記事の候補: 英語フィードの記事を優先(取得に失敗したら次の候補へ)
     seen_urls = set()
@@ -402,8 +534,13 @@ def _iso(dt):
 
 
 def detect_big_event_clusters(top_articles, threshold=None):
-    """国別トップニュースの記事から、NOTABLE_EVENT_MIN_COUNTRIES カ国以上にまたがるまとまりを返す(describe_cluster済み)。"""
-    described = [describe_cluster(c) for c in cluster_by_event_key(top_articles, threshold)]
+    """国別トップニュースの記事から、NOTABLE_EVENT_MIN_COUNTRIES カ国以上にまたがるまとまりを返す(describe_cluster済み)。
+    ai_event_key のある記事はkeyで束ね、keyの無い英語フィードの記事は見出しの重なりで束ねる。"""
+    clusters = cluster_by_event_key(top_articles, threshold)
+    unkeyed = [a for a in top_articles if not a.get("ai_event_key") and _is_english_feed(a)]
+    if unkeyed:
+        clusters = cluster_headlines(unkeyed, clusters)
+    described = [describe_cluster(c) for c in clusters]
     return [d for d in described if len(d["countries"]) >= NOTABLE_EVENT_MIN_COUNTRIES]
 
 
@@ -445,6 +582,7 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
             "firstSeenAt": (matched or {}).get("firstSeenAt") or now_iso,
             "lastSeenAt": now_iso,
             "articles": d["related"],
+            **{k: matched[k] for k in ("placeJa", "tz") if matched and matched.get(k)},
             "_place": d["place"],
             "_candidates": d["candidates"],
             # 固有名詞による同一判定用(ローカル枠からの除外に使う)。前回までの分も引き継ぐ。

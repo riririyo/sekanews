@@ -423,4 +423,6 @@ def test_default_groq_models_do_not_include_retired_llama_and_all_have_tpm():
     groq = next(p for p in config.AI_PROVIDERS if p["name"] == "groq")
     assert "llama-3.1-8b-instant" not in groq["models"]
     assert groq["models"][:2] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
-    assert set(groq["models"]) <= set(groq["tpm"])
+    # 予備の候補(qwen・minimax)は上限が分からないので tpm なし(応答ヘッダーで調整する)
+    assert set(groq["models"][:4]) <= set(groq["tpm"])
+    assert {"qwen/qwen3.8-27b", "minimaxai/minimax-m2.7"} <= set(groq["models"])

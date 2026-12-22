@@ -1,2 +1,3 @@
 requests>=2.31.0
 trafilatura>=1.12.0
+timezonefinder>=6.5.0
