@@ -138,7 +138,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "GEOCODE_CACHE_FILE", str(tmp_path / "geocode_cache.json"))
     monkeypatch.setattr(pipeline.time, "sleep", lambda s: None)
 
-    def geocode(place, cache):
+    def geocode(place, cache, detail=False):
         h = abs(hash(place)) % 1000
         return {"lat": (h % 150) - 70 + 0.1, "lng": (h % 340) - 170 + 0.1}
     monkeypatch.setattr(pipeline, "geocode_place", geocode)

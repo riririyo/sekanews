@@ -327,6 +327,7 @@
         .h-time { flex-shrink: 0; }
         .h-time::before { content: "・"; }
         .h-place:empty + .h-time::before { content: none; }
+        .h-place:not(:empty) + .h-time { margin-left: -6px; }   /* 「・」の前に行の間隔を重ねない */
         .row .thumb { width: 76px; height: 76px; margin-top: 3px; }
         .sec-h { padding: 12px 16px 0; font-size: 12px; font-weight: 700; color: var(--ink-2); }
         .near-note { display: flex; align-items: center; gap: 8px; width: calc(100% - 32px); margin: 12px 16px 0; min-height: 48px; padding: 8px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; }
@@ -682,6 +683,10 @@
             'japan': '日本', 'china': '中国', 'south korea': '韓国', 'taiwan': '台湾', 'india': 'インド', 'pakistan': 'パキスタン', 'israel': 'イスラエル', 'iran': 'イラン', 'iraq': 'イラク', 'turkey': 'トルコ', 'türkiye': 'トルコ',
             'senegal': 'セネガル', 'ivory coast': 'コートジボワール', 'guatemala': 'グアテマラ', 'serbia': 'セルビア', 'democratic republic of the congo': 'コンゴ民主共和国', 'ukraine': 'ウクライナ', 'russia': 'ロシア', 'united states': 'アメリカ', 'usa': 'アメリカ',
             'united kingdom': 'イギリス', 'france': 'フランス', 'germany': 'ドイツ', 'italy': 'イタリア', 'spain': 'スペイン', 'brazil': 'ブラジル', 'mexico': 'メキシコ', 'canada': 'カナダ', 'australia': 'オーストラリア', 'egypt': 'エジプト', 'kenya': 'ケニア', 'nigeria': 'ナイジェリア', 'south africa': '南アフリカ',
+            'us': 'アメリカ', 'united states of america': 'アメリカ', 'uk': 'イギリス', 'england': 'イギリス', 'scotland': 'イギリス', 'korea': '韓国', 'viet nam': 'ベトナム', 'uae': 'アラブ首長国連邦', 'united arab emirates': 'アラブ首長国連邦', 'turkiye': 'トルコ',
+            'bangladesh': 'バングラデシュ', 'sri lanka': 'スリランカ', 'nepal': 'ネパール', 'jordan': 'ヨルダン', 'algeria': 'アルジェリア', 'tunisia': 'チュニジア', 'ghana': 'ガーナ', 'tanzania': 'タンザニア', 'uganda': 'ウガンダ', 'zambia': 'ザンビア', 'zimbabwe': 'ジンバブエ', 'ethiopia': 'エチオピア',
+            'netherlands': 'オランダ', 'the netherlands': 'オランダ', 'belgium': 'ベルギー', 'sweden': 'スウェーデン', 'switzerland': 'スイス', 'portugal': 'ポルトガル', 'greece': 'ギリシャ', 'ireland': 'アイルランド', 'romania': 'ルーマニア', 'bolivia': 'ボリビア', 'ecuador': 'エクアドル',
+            'new zealand': 'ニュージーランド', 'norway': 'ノルウェー', 'denmark': 'デンマーク', 'finland': 'フィンランド', 'austria': 'オーストリア', 'czech republic': 'チェコ', 'czechia': 'チェコ', 'hungary': 'ハンガリー', "côte d'ivoire": 'コートジボワール',
             'lebanon': 'レバノン', 'yemen': 'イエメン', 'syria': 'シリア', 'saudi arabia': 'サウジアラビア', 'indonesia': 'インドネシア', 'philippines': 'フィリピン', 'thailand': 'タイ', 'vietnam': 'ベトナム', 'malaysia': 'マレーシア', 'venezuela': 'ベネズエラ', 'argentina': 'アルゼンチン', 'colombia': 'コロンビア', 'peru': 'ペルー', 'chile': 'チリ', 'cuba': 'キューバ', 'poland': 'ポーランド', 'morocco': 'モロッコ'
         };
         const COUNTRY_TZ = {
@@ -796,21 +801,28 @@
             const head = raw.split(',')[0].trim();
             const hit = CITY_DICT.get(head.toLowerCase());
             const country = String(it.country || '');
-            const countryOnly = !raw.includes(',') && COUNTRY_EN[head.toLowerCase()];
+            // 座標が国の中心なら、記事の placeJa や時刻帯(国の中心のもの)は使わず国として出す
+            const wide = !!raw && !raw.includes(',') && head !== 'シンガポール' && (!!COUNTRY_EN[head.toLowerCase()] || head === country);
+            if (wide) {
+                const name = country || COUNTRY_EN[head.toLowerCase()] || head;
+                return { ja: name, en: head, tz: COUNTRY_TZ[name] || '', wide };
+            }
             // 「クライストチャーチ, ニュージーランド」のように国名まで入った地名は、国名を外して重ならないようにする
             let given = String(it.placeJa || '').trim();
             if (given && country && given !== country) {
                 const parts = given.split(/\s*[,、，]\s*/).filter(v => v && v !== country);
                 given = (parts[0] || '').replace(country + '・', '') || country;
             }
-            const ja = given || (hit && hit.ja) || countryOnly || head || country || '場所不明';
+            const ja = given || (hit && hit.ja) || head || country || '場所不明';
             const tz = String(it.tz || '') || (hit && hit.tz) || COUNTRY_TZ[country] || '';
-            return { ja, en: head, tz };
+            return { ja, en: head, tz, wide };
         }
         function placeText(it) { // 一覧用「エクアドル・グアヤキル」
             const p = placeInfo(it);
             return [it.country, p.ja].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('・');
         }
+        // 街の名前の横に添える国名(名前に含まれているときは出さない)
+        const countryLabel = c => c.wide || c.country === c.ja ? '' : c.country;
         const itemRank = (a, b) => (Number(b.score || 3) - Number(a.score || 3)) || (timeOf(b) - timeOf(a));
 
         function groupCities(items) {
@@ -820,13 +832,15 @@
                 const lat = Number(it.location && it.location.lat), lng = Number(it.location && it.location.lng);
                 if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
                 const p = placeInfo(it);
-                const name = p.ja + '|' + (it.country || '');
+                // 国全体のまとまりは街と混ぜない(座標が近くても、距離に関係なく国ごとに1つ)
+                const label = p.wide ? p.ja + '全体' : p.ja;
+                const name = label + '|' + (it.country || '');
                 // 同じ地名(表記違いは日本語名でそろう)か、ほぼ同じ座標(約0.12度)なら同じ街
                 let city = byName.get(name);
-                if (city && distanceDeg(city, { lat, lng }) > 1) city = null;
-                if (!city) city = cities.find(c => Math.abs(c.lat - lat) < 0.12 && Math.abs(c.lng - lng) < 0.12);
+                if (city && !p.wide && distanceDeg(city, { lat, lng }) > 1) city = null;
+                if (!city && !p.wide) city = cities.find(c => !c.wide && Math.abs(c.lat - lat) < 0.12 && Math.abs(c.lng - lng) < 0.12);
                 if (!city) {
-                    city = { key: name, ja: p.ja, en: p.en, country: String(it.country || ''), lat, lng, tz: p.tz, items: [] };
+                    city = { key: name, ja: label, en: p.en, wide: p.wide, country: String(it.country || ''), lat, lng, tz: p.tz, items: [] };
                     if (cities.some(c => c.key === city.key)) city.key += '|' + cities.length;
                     cities.push(city);
                     byName.set(name, city);
@@ -1470,7 +1484,7 @@
                     const p = map.project([c.lng, c.lat]);
                     const rect = $('map').getBoundingClientRect();
                     const tip = $('tip');
-                    tip.innerHTML = `<b>${escapeHtml(c.ja)}</b>${escapeHtml(c.country)} ・ ${c.items.length}件<span>${escapeHtml(c.top.title)}</span>`;
+                    tip.innerHTML = `<b>${escapeHtml(c.ja)}</b>${[escapeHtml(countryLabel(c)), `${c.items.length}件`].filter(Boolean).join(' ・ ')}<span>${escapeHtml(c.top.title)}</span>`;
                     tip.hidden = false;
                     tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 8, rect.left + p.x + 14) + 'px';
                     tip.style.top = Math.max(8, rect.top + p.y - tip.offsetHeight / 2) + 'px';
@@ -1547,7 +1561,7 @@
             }
             return `<button type="button" class="c-near" data-act="city" data-v="${escapeHtml(city.key)}">
                     <span class="c-near-top"><span>いちばん近い街</span>${dist}</span>
-                    <span class="c-city-line"><span class="c-city">${escapeHtml(city.ja)}</span><span class="c-country">${escapeHtml(city.country === city.ja ? '' : city.country)}</span></span>
+                    <span class="c-city-line"><span class="c-city">${escapeHtml(city.ja)}</span><span class="c-country">${escapeHtml(countryLabel(city))}</span></span>
                     <span class="c-title">${escapeHtml(it.title)}</span>
                 </button>`;
         }
@@ -1568,11 +1582,11 @@
             } else if (city) {
                 const it = city.top;
                 html = `<button type="button" class="c-head" data-act="open">
-                        <span class="c-city">${escapeHtml(city.ja)}</span><span class="c-country">${escapeHtml(city.country === city.ja ? '' : city.country)}</span>${clockHtml(city.tz)}
+                        <span class="c-city">${escapeHtml(city.ja)}</span><span class="c-country">${escapeHtml(countryLabel(city))}</span>${clockHtml(city.tz)}
                     </button>
                     <button type="button" class="c-story" data-act="item" data-key="${itemKey(it)}">
                         <span class="c-text">
-                            <span class="meta">${genreHtml(it)}<span>${escapeHtml(relTime(it.publishedAt || it.firstSeenAt))}</span><span>この街 <b>${city.items.length}件</b></span></span>
+                            <span class="meta">${genreHtml(it)}<span>${escapeHtml(relTime(it.publishedAt || it.firstSeenAt))}</span><span>この${city.wide ? '国' : '街'} <b>${city.items.length}件</b></span></span>
                             <span class="c-title">${escapeHtml(it.title)}</span>
                         </span>${thumbHtml(it, true)}
                     </button>`;
@@ -1659,11 +1673,17 @@
         // 見出しの言い直しでしかない1文は出さない(2文字の並びがほとんど重なる)
         function repeatsTitle(sentence, title) {
             const grams = s => { const t = String(s || '').replace(/[^\p{L}\p{N}]/gu, ''); const g = new Set(); for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2)); return g; };
-            const a = grams(sentence), b = grams(title);
+            // 「〜ことが報じられた」などの伝聞の言い回しは中身に数えない
+            const body = String(sentence || '').replace(/(こと(が|を))?(報じられ|伝えられ|分かっ|わかっ|明らかになっ|発表され)(た|ました)[。.]?$|(と|ことを)(発表した|報じた)[。.]?$/, '');
+            const a = grams(body), b = grams(title);
             if (!a.size) return true;
             let n = 0;
             a.forEach(x => { if (b.has(x)) n++; });
-            return n / a.size > 0.7;
+            if (n / a.size > 0.7) return true;
+            // 少し長いだけで見出しの中身をなぞった文(新しい数字が無いもの)も言い直し
+            const digits = s => String(s || '').normalize('NFKC').match(/\d+/g) || [];
+            const known = new Set(digits(title));
+            return n / b.size > 0.75 && body.length <= String(title).length * 1.6 && digits(body).every(d => known.has(d));
         }
         function summaryLine(it) {
             if (it.aiSummaryIsHeadlineOnly !== false) return '';
@@ -1733,7 +1753,7 @@
             else if (city) {
                 const c = localClock(city.tz);
                 title = city.ja;
-                sub = [city.country === city.ja ? '' : escapeHtml(city.country), c ? `現地 <b>${c.text}</b>` : ''].filter(Boolean).join('・');
+                sub = [escapeHtml(countryLabel(city)), c ? `現地 <b>${c.text}</b>` : ''].filter(Boolean).join('・');
             } else if (ev) { title = eventPlace(ev); sub = 'いま世界が見ている'; }
             else if (state.cities.length) { title = '世界の新着'; sub = '照準の先にニュースがありません'; }
             const html = `<h2>${escapeHtml(title)}</h2>${sub ? `<p>${sub}</p>` : ''}`;
@@ -2358,7 +2378,7 @@
 
         // ---- 検索 ----
         function cityRowHtml(c) {
-            return `<button type="button" class="city-row" data-act="city" data-v="${escapeHtml(c.key)}"><i class="dot" style="--g:${c.color}"></i><b>${escapeHtml(c.ja)}</b><span>${escapeHtml(c.country === c.ja ? '' : c.country)}</span><em>${c.items.length}件</em></button>`;
+            return `<button type="button" class="city-row" data-act="city" data-v="${escapeHtml(c.key)}"><i class="dot" style="--g:${c.color}"></i><b>${escapeHtml(c.ja)}</b><span>${escapeHtml(countryLabel(c))}</span><em>${c.items.length}件</em></button>`;
         }
         function searchResults(q) {
             const needle = String(q || '').trim().toLowerCase();

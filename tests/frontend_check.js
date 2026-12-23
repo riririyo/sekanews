@@ -537,6 +537,34 @@ test('地図の出典表記と、指で押せる大きさ(CSS)', async () => {
   iconOnly.forEach(b => assert.ok(/aria-label=/.test(b), b));
 });
 
+test('座標が国レベルの記事は国でまとめて「◯◯全体」にし、記事の placeJa を街の名前にしない', async () => {
+  const us = (i, over) => item(i, { country: 'アメリカ', location: { lat: 39.78 + i * 0.02, lng: -100.44, name: 'United States' }, tz: 'America/Chicago', ...over });
+  const h = await load(payload([us(1, { placeJa: 'サンパウロ', category: 'ほっこり' }), us(2, { placeJa: 'オグデン', category: 'ほっこり', score: 5 }),
+    item(3, { country: 'アメリカ', placeJa: 'ウィチタ', location: { lat: 39.8, lng: -100.4, name: 'Wichita, Kansas, United States' } })]));
+  assert.deepStrictEqual(Array.from(h.ev("state.cities.map(c => c.ja).sort()")), ['アメリカ全体', 'ウィチタ']);
+  h.act('quick', { v: 'ほっこり' });
+  assert.strictEqual(h.ev('state.cities.length'), 1);
+  assert.strictEqual(h.ev('selectedCity().ja'), 'アメリカ全体');
+  assert.strictEqual(h.ev('selectedCity().tz'), '');
+  assert.ok(h.html('feed-title').includes('<h2>アメリカ全体</h2>'));
+  assert.ok(h.html('card-body').includes('この国 <b>2件</b>'));
+  const all = h.html('feed-title') + h.html('card-body') + h.html('list');
+  assert.ok(!all.includes('サンパウロ') && !all.includes('オグデン'));
+  assert.ok(h.html('list').includes('<span class="h-place">アメリカ</span>'));
+});
+
+test('見出しをなぞっただけの要約1行は出さない。新しい事実がある文は出す', async () => {
+  const h = await load(payload([item(1)]));
+  const line = (title, aiSummary) => { h.ctx.__it = { title, aiSummary, aiSummaryIsHeadlineOnly: false }; return h.ev('summaryLine(__it)'); };
+  assert.strictEqual(line('ヒューストンの歴史的新聞が長年のスポーツ記者を失う', 'ヒューストンの歴史的新聞が長年にわたり同紙で活躍していたスポーツ記者を失ったことが報じられた。'), '');
+  assert.ok(line('札幌の住宅で火災', '札幌の住宅で火災があり、3人が死亡した。'));
+  assert.ok(line('公園の池にカモが帰ってきた', '市の担当者は水質の改善が理由だと説明した。'));
+});
+
+test('場所と時刻の間の「・」の前に、行の間隔を重ねない', async () => {
+  assert.ok(/\.h-place:not\(:empty\) \+ \.h-time\s*\{\s*margin-left:\s*-6px/.test(css));
+});
+
 // pipeline.py が実際に書き出したJSON(環境変数 NEWS_DATA_JSON のパス)も、そのまま画面に載ることを確かめる
 if (process.env.NEWS_DATA_JSON) {
   test('pipelineの出力JSONがそのまま画面に載る', async () => {
