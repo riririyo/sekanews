@@ -105,7 +105,9 @@ class StubAI:
         self.fail_body, self.fail_headline, self.calls = fail_body, fail_headline, []
 
     def chat_json(self, system, user, temperature=0.3, validator=None, **kw):
-        if "本文:" in user:
+        if "校閲者" in system:
+            out = {"results": [{"index": i, "ok": True} for i in range(len(user.split("\n")))]}
+        elif "本文:" in user:
             self.calls.append(("body", user))
             if self.fail_body:
                 raise RuntimeError("down")

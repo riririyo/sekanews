@@ -90,6 +90,11 @@ AI_MAX_PACING_WAIT_SEC = 65        # ペーシングで1回に待つ秒数の上
 # 使いたい順のモデルがこの秒数より長く待つ必要があるときは、毎分の枠が空いている別のモデルへ回す。
 AI_SPREAD_WAIT_SEC = 8
 
+# 見出し・要約を書く呼び出しと校閲(role="write")は、このモデルを優先し、毎分の枠が空くのをこの秒数まで待つ。
+# 仕分け・出来事のキー付け(role="bulk")は、このモデルを後回しにして枠を残す。
+AI_WRITER_MODEL = "openai/gpt-oss-120b"
+AI_WRITER_MAX_WAIT_SEC = 25
+
 # 実行の最初に各社の GET {base_url}/models でモデル一覧を取り、載っていないモデルを外す。
 # 一覧が取れなかった(通信エラーなど)ときは、設定のモデルをそのまま使う。
 AI_VERIFY_MODELS = True
@@ -126,16 +131,25 @@ AI_TRIAGE_TOKEN_BUDGET = 70000
 AI_RUN_TOKEN_BUDGET = 150000
 # 1件あたりのトークン数の見積もり。予算を超えそうな回は、おすすめ度の低い記事から
 # 「本文から要約」をやめて「見出しからまとめて要約」に切り替える(それでも足りなければ件数を減らす)。
-AI_EST_TOKENS_BODY_SUMMARY = 2300
+AI_EST_TOKENS_BODY_SUMMARY = 2600
 AI_EST_TOKENS_HEADLINE_SUMMARY = 300
+
+# 見出しの校閲(原題・本文の抜粋と日本語の見出しを突き合わせる)。
+AI_EST_TOKENS_VERIFY = 350          # 1件あたりのトークン数の見積もり
+VERIFY_BATCH_SIZE = 10
+VERIFY_OLD_MAX_PER_RUN = 30         # 地図に残っている未校閲の見出しを、1回の実行で校閲する件数
+VERIFY_MAX_TRIES = 3                # 直せない見出しに何度もAIを使わない
 
 # 実行時間の締め切り(開始からの秒数)。GitHub Actionsの40分制限に当たらないようにする。
 # EVENTを過ぎたら出来事の数え直し(追加のAIパス)をやめる。SOFTを過ぎたら本文要約をやめて見出し要約にする。
 # HARDを過ぎたらAIを呼ばずに書き出しへ進む。
 # 2026-12: SOFT=14分だと、取得(約8分)+仕分け+出来事の判定だけで超えてしまい、本文要約が1件も実行されなかった。
 RUN_EVENT_DEADLINE_SEC = 15 * 60
-RUN_SOFT_DEADLINE_SEC = 23 * 60
-RUN_HARD_DEADLINE_SEC = 28 * 60
+RUN_SOFT_DEADLINE_SEC = 18 * 60
+RUN_HARD_DEADLINE_SEC = 21 * 60
+# 全体を約22分に収める: WRITERを過ぎたら優先モデルの空きを待たない。VERIFYを過ぎたら校閲しない。
+RUN_WRITER_WAIT_DEADLINE_SEC = 16 * 60
+RUN_VERIFY_DEADLINE_SEC = 20 * 60
 
 # 修復ステップ: 地図にすでにある記事・大事件のうち、タイトルが日本語になっていない/要約が無いものを、
 # 1回の実行で最大この件数まで直す(新規の要約・和訳のあとに、残りのAI枠で行う)。

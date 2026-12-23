@@ -341,8 +341,17 @@ class AIClient:
             wait = max(wait, st["hdr_reset_at"] - now)
         return wait
 
-    def _pick(self, candidates, need):
-        """使いたい順で、ほとんど待たずに送れる最初のモデル。どれも詰まっていれば、いちばん早く空くもの。"""
+    def _pick(self, candidates, need, role=None):
+        """使いたい順で、ほとんど待たずに送れる最初のモデル。どれも詰まっていれば、いちばん早く空くもの。
+        role="write": AI_WRITER_MODEL を、AI_WRITER_MAX_WAIT_SEC 秒まで待ってでも使う。
+        role="bulk": AI_WRITER_MODEL を後回しにする(書く仕事の枠を残す)。"""
+        writer = config.AI_WRITER_MODEL
+        if role == "write":
+            for slot in candidates:
+                if slot["model"] == writer and self._wait_needed(slot, need) <= config.AI_WRITER_MAX_WAIT_SEC:
+                    return slot
+        elif role == "bulk":
+            candidates = sorted(candidates, key=lambda s: s["model"] == writer)
         waits = []
         for slot in candidates:
             wait = self._wait_needed(slot, need)
@@ -526,7 +535,7 @@ class AIClient:
 
     # --- 公開API ---
     def chat_json(self, system_prompt, user_prompt, temperature=0.3, validator=None, est_output_tokens=None,
-                  max_tokens=None, salvage=None):
+                  max_tokens=None, salvage=None, role=None):
         """JSONを返させるチャット呼び出し。使いたい順のモデルから、毎分の上限に余裕があるものを選んで呼び、
         最初に成功した結果(パース済み)を返す。validator(parsed)がFalseを返す応答は不正として捨てる。
         全滅したら AIUnavailableError。
@@ -551,7 +560,7 @@ class AIClient:
                           and (s["name"], s["model"]) not in tried]
             if not candidates:
                 break
-            slot = self._pick(candidates, opts["est_tokens"])
+            slot = self._pick(candidates, opts["est_tokens"], role)
             key = (slot["name"], slot["model"])
             opts["others"] = [s for s in candidates if s is not slot]
             try:

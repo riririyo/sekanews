@@ -127,3 +127,58 @@ def clean_headline(title, source=""):
         if t == before:
             break
     return t if len(t) >= 6 else original
+
+
+# ---------------------------------------------------------------------------
+# よく出る固有名詞の定着した表記(AIへの指示と、訳し残し・誤表記の直しに使う)
+# ---------------------------------------------------------------------------
+# (原文での書き方, 日本語の表記, よくある誤表記)
+NAME_TABLE = [
+    (("Haifa", "Хайфа"), "ハイファ", ("海ファ",)),
+    (("Kremlin", "Кремль"), "クレムリン", ("クリムリン",)),
+    (("El Niño", "El Nino"), "エルニーニョ", ()),
+    (("La Niña", "La Nina"), "ラニーニャ", ()),
+    (("Zurich", "Zürich", "Zurigo"), "チューリヒ", ()),
+    (("Geneva", "Genève", "Ginevra"), "ジュネーブ", ()),
+    (("Kampala",), "カンパラ", ()),
+    (("Hormuz",), "ホルムズ", ()),
+    (("Gaza",), "ガザ", ()),
+    (("Hezbollah",), "ヒズボラ", ()),
+    (("Hamas",), "ハマス", ()),
+    (("Netanyahu",), "ネタニヤフ", ()),
+    (("Zelensky", "Zelenskyy", "Zelenski"), "ゼレンスキー", ()),
+    (("Putin",), "プーチン", ()),
+    (("Trump",), "トランプ", ()),
+    (("Kyiv", "Kiev"), "キーウ", ()),
+    (("Kharkiv",), "ハルキウ", ()),
+    (("Zaporizhzhia", "Zaporizhia"), "ザポリージャ", ()),
+    (("Los Zetas",), "ロス・セタス", ()),
+    (("Valparaíso", "Valparaiso"), "バルパライソ", ()),
+    (("Guayaquil",), "グアヤキル", ()),
+    (("Medellín", "Medellin"), "メデジン", ()),
+]
+
+
+def _name_pattern(latin):
+    # 前後に別のラテン文字の単語がある場合(社名・作品名の一部など)は置き換えない
+    return re.compile(f"(?<![{_LAT}])(?<![{_LAT}] ){re.escape(latin)}(?![{_LAT}])(?! [{_LAT}])", re.IGNORECASE)
+
+
+def name_hints(text):
+    """原文に出てくる固有名詞の表記の指示(無ければ空文字)。"""
+    found = [f"{forms[0]}={ja}" for forms, ja, _ in NAME_TABLE
+             if any(re.search(f"(?<![{_LAT}]){re.escape(f)}(?![{_LAT}])", text or "", re.IGNORECASE) for f in forms)]
+    return "表記: " + "、".join(found) if found else ""
+
+
+def fix_names(text):
+    """日本語の文に残った原語の固有名詞と、よくある誤表記を、定着した表記に直す。日本語でない文は変えない。"""
+    t = str(text or "")
+    if not (has_kana(t) or has_kanji(t)):
+        return t
+    for forms, ja, wrong in NAME_TABLE:
+        for w in wrong:
+            t = t.replace(w, ja)
+        for f in forms:
+            t = _name_pattern(f).sub(ja, t)
+    return t

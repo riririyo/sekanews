@@ -118,6 +118,9 @@ class FakeClient:
                 t = self.truth[m.group(2)]
                 results.append({"index": int(m.group(1)), **t})
             out = {"results": results}
+        elif "校閲者" in system:
+            self.calls["verify"] = self.calls.get("verify", 0) + 1
+            out = {"results": [{"index": i, "ok": True} for i in range(len(user.split("\n")))]}
         elif "本文:" in user:
             self.calls["body"] += 1
             title = re.search(r"見出し: (.*)\n", user).group(1)

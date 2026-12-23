@@ -644,7 +644,7 @@ def build_events(big_clusters, previous_events, now_dt, parse_iso, threshold=Non
             "firstSeenAt": (matched or {}).get("firstSeenAt") or now_iso,
             "lastSeenAt": now_iso,
             "articles": d["related"],
-            **{k: matched[k] for k in ("placeJa", "tz") if matched and matched.get(k)},
+            **{k: matched[k] for k in ("placeJa", "tz", "titleVerified", "verifyTries") if matched and matched.get(k)},
             "_place": d["place"],
             "_candidates": d["candidates"],
             # 固有名詞による同一判定用(ローカル枠からの除外に使う)。前回までの分も引き継ぐ。
