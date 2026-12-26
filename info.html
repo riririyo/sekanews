@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>利用規約・広告掲載について | せかにゅ</title>
+    <meta name="description" content="せかにゅの利用規約・プライバシーポリシー・免責事項・広告掲載についてのご案内。">
+    <meta name="theme-color" content="#eef1f4">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%231f2a37'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23ff6b4a'/%3E%3C/svg%3E">
+    <script>
+        (function () {
+            var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+            function apply() {
+                var pref = null;
+                try { pref = localStorage.getItem('sekanews_theme'); } catch (e) { /* 使えない環境は端末の設定に従う */ }
+                var dark = pref === 'dark' || (pref !== 'light' && mq && mq.matches);
+                document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+                document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#070b10' : '#eef1f4');
+            }
+            apply();
+            if (mq && mq.addEventListener) mq.addEventListener('change', apply);
+            window.addEventListener('storage', apply);      // 地図のタブで明るさを変えたら、ここも合わせる
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Zen+Maru+Gothic:wght@700&display=swap" rel="stylesheet">
+    <style>
+        :root { --space: #eef1f4; --surface: #ffffff; --surface-2: #f2f4f6; --ink: #17202b; --ink-2: #47525f; --ink-3: #6b7683; --line: rgba(23, 32, 43, 0.10); --accent: #1f6feb; --shadow: 0 1px 3px rgba(17, 28, 45, 0.08), 0 8px 24px rgba(17, 28, 45, 0.08); }
+        html[data-theme="dark"] { --space: #070b10; --surface: #121a23; --surface-2: #1c2632; --ink: #eef2f6; --ink-2: #c3ccd6; --ink-3: #8e9ba8; --line: rgba(255, 255, 255, 0.09); --accent: #6ea8ff; --shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 10px 30px rgba(0, 0, 0, 0.35); color-scheme: dark; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', sans-serif; background: var(--space); color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; font-variant-numeric: tabular-nums; }
+        a { color: inherit; }
+        :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+        .page { max-width: 712px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 12px) calc(env(safe-area-inset-right, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 40px) calc(env(safe-area-inset-left, 0px) + 16px); }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .back { display: inline-flex; align-items: center; gap: 4px; height: 44px; padding: 0 18px 0 12px; border-radius: 99px; background: var(--surface); box-shadow: var(--shadow); font-size: 14px; font-weight: 700; text-decoration: none; }
+        .back svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+        .logo { display: inline-flex; align-items: center; gap: 8px; padding-right: 4px; font-family: 'Zen Maru Gothic', 'Noto Sans JP', sans-serif; font-size: 18px; font-weight: 700; letter-spacing: .02em; }
+        .logo::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #ff6b4a; box-shadow: 0 0 0 4px rgba(255, 107, 74, .22); }
+        h1 { font-size: 26px; font-weight: 700; line-height: 1.4; margin-top: 32px; }
+        .updated { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-top: 4px; }
+        nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+        nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--ink-2); text-decoration: none; }
+        nav a:hover { background: var(--surface); }
+        section { margin-top: 16px; padding: 24px 20px; background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); scroll-margin-top: 16px; }
+        h2 { font-size: 18px; font-weight: 700; line-height: 1.5; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+        ul { list-style: none; }
+        p, li { font-size: 15px; line-height: 1.9; color: var(--ink-2); overflow-wrap: anywhere; line-break: strict; }
+        section > p { margin-top: 14px; }
+        li { position: relative; margin-top: 14px; padding-left: 18px; }
+        li::before { content: ""; position: absolute; left: 2px; top: calc(.95em - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); opacity: .55; }
+        .strong { font-weight: 700; color: var(--ink); }
+        .mail { display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; border-radius: 12px; background: var(--surface-2); color: var(--accent); font-weight: 700; text-decoration: none; }
+        .mail:hover { text-decoration: underline; }
+        @media (max-width: 639px) { nav a { flex: 1 1 auto; justify-content: center; } }
+        @media (min-width: 640px) {
+            .page { padding-top: 24px; padding-bottom: 72px; }
+            h1 { font-size: 30px; margin-top: 44px; }
+            section { padding: 32px 36px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <header>
+            <a href="index.html" class="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>地図に戻る</a>
+            <span class="logo">せかにゅ</span>
+        </header>
+        <main>
+        <h1>せかにゅ について</h1>
+        <p class="updated">最終更新: 2026年7月</p>
+
+        <nav aria-label="このページの目次">
+            <a href="#terms">利用規約</a>
+            <a href="#privacy">プライバシー</a>
+            <a href="#disclaimer">免責・著作権</a>
+            <a href="#advertise">広告掲載</a>
+            <a href="#contact">お問い合わせ</a>
+        </nav>
+
+        <section id="terms">
+            <h2>利用規約</h2>
+            <ul>
+                <li>「せかにゅ」(以下、本サービス)は、Googleニュースの見出し情報と、各記事ページの本文(要約のために読み取るだけで、本文そのものは保存・掲載しません)をもとに、AIが要約・翻訳した内容を地図上に表示する、個人が運営する非公式のサービスです。</li>
+                <li>掲載されている要約・翻訳・分類(ジャンルや発生場所など)はAIによって自動生成されたものであり、内容の正確性・最新性・完全性を保証するものではありません。詳しい内容や事実確認は、必ず各ニュースの引用元(リンク先の記事)をご確認ください。</li>
+                <li>本サービスの情報を利用したことにより生じたいかなる損害についても、運営者は一切の責任を負いません。</li>
+                <li>運営者は、予告なく本サービスの内容変更・一時停止・終了を行うことがあります。</li>
+            </ul>
+        </section>
+
+        <section id="privacy">
+            <h2>プライバシーポリシー</h2>
+            <ul>
+                <li>本サービスは静的なWebサイトであり、サーバー側でユーザーの個人情報を収集・保存することはありません。</li>
+                <li>ダークモードの設定など、一部の表示設定はお使いのブラウザのローカルストレージにのみ保存され、外部には送信されません。</li>
+                <li>将来的にGoogle広告など第三者配信の広告を導入した場合、当該事業者がCookie等を利用し、興味関心に応じた広告を表示することがあります。この場合、各広告配信事業者のプライバシーポリシーが適用されます。</li>
+                <li>本サービスに関するご質問・削除依頼等は、下記の連絡先までご連絡ください。</li>
+            </ul>
+        </section>
+
+        <section id="disclaimer">
+            <h2>免責事項・著作権について</h2>
+            <ul>
+                <li>本サービスで表示されるニュースの見出し・本文・画像等の著作権は、各ニュース配信元および著作権者に帰属します。本サービスは見出し情報と記事本文をもとにAIが要約・翻訳して紹介するものであり(本文は保存・転載しません)、元記事の著作権を侵害する意図はありません。</li>
+                <li>掲載内容の削除をご希望の権利者の方は、下記の連絡先までご連絡いただければ速やかに対応いたします。</li>
+            </ul>
+        </section>
+
+        <section id="advertise">
+            <h2>📢 広告掲載(スポンサーピン)について</h2>
+            <p>
+                地図上の任意の場所にPRピンを掲載できるスポンサー広告の仕組みを準備中です。
+                <span class="strong">現在は準備中のため、まだお申し込みの受付は行っておりません。</span>
+                開始時期が決まり次第、このページでお知らせします。
+            </p>
+            <ul>
+                <li>景品表示法のステルスマーケティング規制に配慮し、スポンサーピンには必ず「PR」表記を明示する予定です。</li>
+                <li>一般のニュースピンと異なり、期限切れで自動的に消えない予定です。</li>
+            </ul>
+        </section>
+
+        <section id="contact">
+            <h2>お問い合わせ</h2>
+            <p>
+                本サービスに関するご質問・削除依頼等は、下記のメールアドレスまでご連絡ください。
+            </p>
+            <p>
+                <a class="mail" href="mailto:sekai.news.info@gmail.com">sekai.news.info@gmail.com</a>
+            </p>
+        </section>
+        </main>
+    </div>
+</body>
+</html>
